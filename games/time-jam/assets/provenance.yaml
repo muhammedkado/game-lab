@@ -1421,3 +1421,9 @@
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
+
+# The era mosaics are not new art: tools/time-jam-mosaic.js draws each era's own ground, vehicles and riders
+# (the files above) with the game's code and averages the picture into 64 x 48 tiles.
+- file: mosaic-data.js
+  source: made by tools/time-jam-mosaic.js from this folder's own images
+  date: 2026-11-29

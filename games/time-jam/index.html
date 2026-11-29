@@ -24,6 +24,7 @@
 <script src="ads.js?v=f5cecaa5"></script>
 <script src="assets/sfx-data.js?v=5a17edff"></script>
 <script src="assets/rider-anim.js?v=3a5e04d5"></script>
+<script src="assets/mosaic-data.js?v=febf415a"></script>
 <script>
 'use strict';
 // Time Jam (زحمة الزمن): Sky Taxi's proven jam-and-board rules run through five eras, oldest to
@@ -595,6 +596,9 @@ const sfx = { // each era sounds like its vehicles: hooves and a bell, engines a
   win() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.28, 'triangle', 0.18, i * 0.09)); },
   star(k) { const f = [784, 988, 1319][k] || 1319; tone(f, 0.3, 'triangle', 0.2); tone(f * 2, 0.4, 'sine', 0.07, 0.03); tone(f * 3, 0.25, 'sine', 0.03, 0.05); }, // a star lands on the win screen: three rising notes
   era() { [392, 523, 659, 784, 1047, 1319, 1568].forEach((f, i) => tone(f, 0.34, 'triangle', 0.14, i * 0.08)); rush(1.2, 200, 3000, 0.25, 0.2); },
+  tile(u, n) { tone(1500 + 900 * u + hash(n, 5) * 260, 0.045, 'sine', 0.04); }, // a tile lands in the mosaic: the run of them climbs as the piece fills
+  piece() { tone(1319, 0.26, 'triangle', 0.12); tone(1976, 0.32, 'sine', 0.05, 0.04); }, // a piece of the mosaic is laid
+  mosaic() { [523, 659, 784, 1047, 1319, 1568, 2093].forEach((f, i) => tone(f, 0.36, 'triangle', 0.13, i * 0.07)); jingle(3, 0.05, 0.3); }, // a whole mosaic is finished
   undo() { tone(523, 0.07, 'sine', 0.2); tone(392, 0.1, 'sine', 0.2, 0.06); },
   ui() { tone(880, 0.05, 'sine', 0.16); },
 };
@@ -2333,6 +2337,11 @@ function finishLevel() {
   if (L >= tune.levels) save.done = true;
   persist();
   if (L % ERA_LEVELS === 0 && L < tune.levels) requestEra(eraOf(L + 1)); // the next era's art starts now
+  { // the chapter's mosaic: a first win lays this level's piece, and the fifth piece finishes the picture
+    const ch = chapOf(L), fresh = state.prevBest === 0;
+    state.mos = MOS ? { ch, k: (L - 1) % ERA_LEVELS, fresh, whole: fresh && mosDone(ch) } : null;
+    if (state.mos && fresh) events.push({ type: 'mosaic-piece', level: L, chapter: ch + 1, whole: state.mos.whole });
+  }
   state.score = totalStars(); state.gained = `المرحلة ${L}: ${stars} نجوم`;
   const r = logRec(L); r.wins++; if (state.firstTry) r.firstTryWin = 1;
   if (state.angryHit) r.angry = (r.angry || 0) + 1;
@@ -3191,35 +3200,137 @@ function drawOver() {
   if (skip) skipRow(B.skip);
   panelEnd();
 }
-const RES_BTNS = { next: [130, 776, 460, 116], again: [72, 432, 76, 72] }; // one way on; playing it again is the small button in the corner
-const RES_STAR = k => [W / 2 + (k - 1) * 124, 628 - (k === 1 ? 18 : 0)];
+// ---- The era mosaics: a picture per chapter; every level won lays a fifth of it --------------------
+// assets/mosaic-data.js (made by tools/time-jam-mosaic.js from the era's own art) holds one small picture per
+// chapter: MOSAIC.w x MOSAIC.h tiles, a palette, one colour index per tile. A chapter's five levels each own
+// a region: the four corners first and the middle, where the vehicle is, last. A region is laid once its
+// level has been won, which save.stars already says; the album saves only how many finished ones it has shown.
+const MOS = window.MOSAIC && window.MOSAIC.pics && window.MOSAIC.pics.length ? window.MOSAIC : null;
+const MOS_PIC = [], MOS_CACHE = new Map();
+const MOS_T0 = 1.15, MOS_POUR = 1.45, MOS_FALL = 0.42; // on the win screen: the pour starts once the stars are in, how long it lasts, one tile's fall
+const MOS_FRAMES = [['#3b4664', '#1b2238', '#5d6a94'], ['#cf9152', '#7a4a1e', '#f3c898'], ['#d3dbe6', '#77818f', '#ffffff'], ['#ffd34d', '#b47a06', '#fff3c4']]; // bare, bronze, silver, gold
+const nChapters = () => Math.ceil(tune.levels / ERA_LEVELS);
+function mosPic(ch) { // decoded once per picture: each tile's colour (laid, and as a faint sketch on the bare bed) and its region
+  if (!MOS) return null;
+  const id = ch % MOS.pics.length; if (MOS_PIC[id]) return MOS_PIC[id];
+  const src = MOS.pics[id], n = MOS.w * MOS.h, bin = atob(src.px), pal = [], css = new Array(n), ghost = new Array(n), reg = new Uint8Array(n);
+  for (let k = 0; k < src.pal.length; k += 6) pal.push([0, 2, 4].map(o => parseInt(src.pal.substr(k + o, 2), 16)));
+  const seeds = [[0.2, 0.24], [0.8, 0.24], [0.2, 0.78], [0.8, 0.78], [0.5, 0.5]].map(([x, y], k) => [x + (hash(id * 7 + k, 11) - 0.5) * 0.14, y + (hash(id * 7 + k, 12) - 0.5) * 0.12]);
+  const lists = [[], [], [], [], []], rows = lists.map(() => [MOS.h, 0]), cent = lists.map(() => [0, 0]);
+  for (let j = 0; j < MOS.h; j++) for (let i = 0; i < MOS.w; i++) {
+    const q = j * MOS.w + i, c = pal[bin.charCodeAt(q)] || [128, 128, 128], f = 0.92 + hash(i * 3 + id, j * 5 + 1) * 0.16; // each tile a touch lighter or darker, as hand-cut ones are
+    css[q] = `rgb(${Math.min(255, c[0] * f) | 0},${Math.min(255, c[1] * f) | 0},${Math.min(255, c[2] * f) | 0})`;
+    const m = (c[0] * 3 + c[1] * 6 + c[2]) / 10, gk = 0.17;
+    ghost[q] = `rgb(${(26 + (m * 0.7 + c[0] * 0.3 - 26) * gk) | 0},${(32 + (m * 0.7 + c[1] * 0.3 - 32) * gk) | 0},${(54 + (m * 0.7 + c[2] * 0.3 - 54) * gk) | 0})`;
+    let b = 0, bd = 9; // ragged edges between the regions, like broken tile
+    for (let k = 0; k < 5; k++) { const dx = (i + 0.5) / MOS.w - seeds[k][0], dy = ((j + 0.5) / MOS.h - seeds[k][1]) * MOS.h / MOS.w, d = (dx * dx + dy * dy) * (k === 4 ? 0.8 : 1) + hash(i + id * 131, j) * 0.003; if (d < bd) { bd = d; b = k; } }
+    reg[q] = b; lists[b].push(q); rows[b][0] = Math.min(rows[b][0], j); rows[b][1] = Math.max(rows[b][1], j); cent[b][0] += i + 0.5; cent[b][1] += j + 0.5;
+  }
+  cent.forEach((c, k) => { c[0] /= Math.max(1, lists[k].length); c[1] /= Math.max(1, lists[k].length); });
+  return (MOS_PIC[id] = { css, ghost, reg, lists, rows, cent });
+}
+function mosMask(ch) { let m = 0; for (let k = 0; k < ERA_LEVELS; k++) if ((save.stars[ch * ERA_LEVELS + k] || 0) > 0) m |= 1 << k; return m; } // bit k: the chapter's level k is won, its region laid
+const mosLaid = ch => { let n = 0; for (let k = 0; k < ERA_LEVELS; k++) if ((save.stars[ch * ERA_LEVELS + k] || 0) > 0) n++; return n; };
+const mosDone = ch => mosLaid(ch) === ERA_LEVELS;
+function mosStars(ch) { let s = 0; for (let k = 0; k < ERA_LEVELS; k++) s += save.stars[ch * ERA_LEVELS + k] || 0; return s; }
+function mosCount() { let n = 0; for (let ch = 0; ch < nChapters(); ch++) if (mosDone(ch)) n++; return n; }
+const mosFrameOf = ch => !mosDone(ch) ? 0 : mosStars(ch) >= ERA_LEVELS * 3 ? 3 : mosStars(ch) >= ERA_LEVELS * 2 ? 2 : 1; // a finished one is framed by its stars
+function mosCanvas(ch, mask, w) { // the mosaic w logical px wide, painted once at the screen's own pixel size
+  const P = mosPic(ch); if (!P) return null;
+  const cw = Math.max(MOS.w, Math.round(w * canvas.width / W)), key = (ch % MOS.pics.length) + ':' + mask + ':' + cw;
+  let c = MOS_CACHE.get(key); if (c) return c;
+  if (MOS_CACHE.size >= 16) MOS_CACHE.clear();
+  c = document.createElement('canvas'); c.width = cw; c.height = Math.round(cw * MOS.h / MOS.w);
+  const g = c.getContext('2d'), t = cw / MOS.w, gap = t >= 5 ? Math.max(1, Math.round(t * 0.09)) : 0, edge = t >= 7 ? Math.max(1, Math.round(t * 0.1)) : 0;
+  g.fillStyle = '#141826'; g.fillRect(0, 0, c.width, c.height); // the grout
+  for (let j = 0; j < MOS.h; j++) for (let i = 0; i < MOS.w; i++) {
+    const q = j * MOS.w + i, x = Math.round(i * t), y = Math.round(j * t), tw = Math.round((i + 1) * t) - x - gap, th = Math.round((j + 1) * t) - y - gap;
+    if (mask >> P.reg[q] & 1) {
+      g.fillStyle = P.css[q]; g.fillRect(x, y, tw, th);
+      if (edge) { g.fillStyle = 'rgba(255,255,255,0.2)'; g.fillRect(x, y, tw, edge); g.fillRect(x, y, edge, th); g.fillStyle = 'rgba(0,0,0,0.2)'; g.fillRect(x, y + th - edge, tw, edge); g.fillRect(x + tw - edge, y, edge, th); }
+    } else { g.fillStyle = P.ghost[q]; g.fillRect(x, y, tw, th); }
+  }
+  MOS_CACHE.set(key, c); return c;
+}
+function drawMosaic(ch, mask, x, y, w, frame = 0) {
+  const h = w * MOS.h / MOS.w, p = Math.max(6, w * 0.024), [c0, c1, edge] = MOS_FRAMES[frame], c = mosCanvas(ch, mask, w);
+  ctx.fillStyle = 'rgba(0,0,0,0.42)'; rrect(x - p + 2, y - p + 6, w + p * 2, h + p * 2, p * 1.3); ctx.fill();
+  const gr = ctx.createLinearGradient(0, y - p, 0, y + h + p); gr.addColorStop(0, c0); gr.addColorStop(1, c1);
+  ctx.fillStyle = gr; rrect(x - p, y - p, w + p * 2, h + p * 2, p * 1.3); ctx.fill();
+  ctx.strokeStyle = edge; ctx.lineWidth = 1.5; ctx.stroke();
+  if (c) ctx.drawImage(c, x, y, w, h); else { ctx.fillStyle = '#141826'; ctx.fillRect(x, y, w, h); }
+}
+/** A region being laid, u seconds in: its tiles pour in from the top in the colours of the level's vehicles,
+ *  the lowest rows first, and each takes its own colour as it lands. */
+function mosPour(ch, k, x, y, w, u) {
+  const P = mosPic(ch); if (!P) return;
+  const t = w / MOS.w, h = w * MOS.h / MOS.w, [j0, j1] = P.rows[k], used = state.lv.colsUsed && state.lv.colsUsed.length ? state.lv.colsUsed : [0, 1, 2, 3, 4];
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  for (const q of P.lists[k]) {
+    const i = q % MOS.w, j = (q / MOS.w) | 0, v = (u - ((j1 - j) / Math.max(1, j1 - j0) * MOS_POUR + hash(i, j) * 0.16)) / MOS_FALL;
+    if (v <= 0) continue;
+    const tx = x + i * t, ty = y + j * t;
+    if (v < 1) { ctx.fillStyle = PAL[used[(hash((i / 3) | 0, ch + 7) * used.length) | 0]].base; ctx.fillRect(tx + 0.5, lerp(y - t * 2 - hash(j, i) * 46, ty, v * v) + 0.5, t - 1, t - 1); continue; }
+    ctx.fillStyle = P.css[q]; ctx.fillRect(tx + 0.4, ty + 0.4, t - 0.8, t - 0.8);
+    const fl = 1 - (v - 1) * MOS_FALL / 0.2; if (fl > 0) { ctx.fillStyle = `rgba(255,255,255,${0.75 * fl})`; ctx.fillRect(tx, ty, t, t); }
+  }
+  ctx.restore();
+}
+function mosShine(x, y, w, u) { // a band of light crossing a mosaic just finished
+  if (u <= 0 || u >= 1) return;
+  const h = w * MOS.h / MOS.w, bx = x - w * 0.4 + w * 1.8 * u;
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  const gr = ctx.createLinearGradient(bx - 90, y, bx + 90, y + 60); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, `rgba(255,255,255,${0.6 * Math.sin(u * Math.PI)})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gr; ctx.fillRect(x, y, w, h); ctx.restore();
+}
+function mosIcon(x, y, s) { // nine little tiles: the album
+  const c = ['#ef4444', '#f7c531', '#3b8cf0', '#3fcf7a', '#f4f8ff', '#a066f0', '#3b8cf0', '#ef4444', '#f7c531'], t = s / 3;
+  for (let k = 0; k < 9; k++) { ctx.fillStyle = c[k]; rrect(x - s / 2 + (k % 3) * t + 1, y - s / 2 + Math.floor(k / 3) * t + 1, t - 2.5, t - 2.5, 2.5); ctx.fill(); }
+}
+
+// ---- The win screen ------------------------------------------------------------------------------
+// With the mosaics the panel is taller: the chapter's picture sits over the stars. star: [y, radius, spacing, the middle one's lift].
+const RES = MOS ? { y0: 232, h: 800, title: 300, size: 54, star: [782, 44, 112, 14], line: 852, next: [130, 900, 460, 108], again: [72, 252, 76, 72], mos: [145, 340, 430] }
+  : { y0: 410, h: 520, title: 492, size: 62, star: [628, 50, 124, 18], line: 724, next: [130, 776, 460, 116], again: [72, 432, 76, 72], mos: null };
+const RES_BTNS = { next: RES.next, again: RES.again }; // one way on; playing it again is the small button in the corner
+const RES_STAR = k => [W / 2 + (k - 1) * RES.star[2], RES.star[0] - (k === 1 ? RES.star[3] : 0)];
 const starLandT = k => state.winT + 0.42 + k * 0.26; // when star k reaches its place
-/** The win: a small panel, the stars flying up into their places one after another, and one big button. */
+/** The chapter's mosaic on the win screen. A level's first win pours its piece in; the fifth finishes the picture. */
+function drawResultMosaic(M, u) {
+  const [x, y, w] = RES.mos, h = w * MOS.h / MOS.w, ch = M.ch, mask = mosMask(ch), pouring = M.fresh && u < MOS_POUR + MOS_FALL + 0.2, n = mosLaid(ch);
+  if (pouring) { drawMosaic(ch, mask & ~(1 << M.k), x, y, w, 0); if (u > 0) mosPour(ch, M.k, x, y, w, u); }
+  else { drawMosaic(ch, mask, x, y, w, mosFrameOf(ch)); if (M.whole) mosShine(x, y, w, (u - MOS_POUR - MOS_FALL - 0.2) / 0.9); }
+  if (M.whole && !pouring) text('اكتملت اللوحة! تجدها في ألبومي', W / 2, y + h + 36, 25, '#ffd34d', 'center', 800);
+  else if (mosDone(ch) && !pouring) text('لوحة هذا العصر مكتملة', W / 2, y + h + 36, 24, '#cfdcf0', 'center', 700);
+  else textFit(`لوحة ${ERAS[eraOf(state.level)].name}: ${pouring ? n - 1 : n} من ${ERA_LEVELS}`, W / 2, y + h + 36, 24, 520, '#cfdcf0', 'center', 700);
+}
+/** The win: the stars flying up into their places one after another, the chapter's mosaic taking its piece, and one big button. */
 function drawResults() {
   drawPlay();
-  panel(410, 520);
-  const L = state.level, last = L >= tune.levels, seasonEnd = !last && L % SEASON_LEVELS === 0, eraEnd = !last && L % ERA_LEVELS === 0, t = state.t;
-  textFit(last ? 'أنهيت كل المواسم!' : seasonEnd ? `أنهيت الموسم ${seasonOf(L) + 1}!` : eraEnd ? `أنهيت ${ERAS[eraOf(L)].name}!` : 'أحسنت!', W / 2, 492, 62, 420, '#7ef0b0', 'center', 800);
-  for (let k = 0; k < 3; k++) { const [x, y] = RES_STAR(k); drawStar(x, y, 50, false); } // the three places
+  panel(RES.y0, RES.h);
+  const L = state.level, last = L >= tune.levels, seasonEnd = !last && L % SEASON_LEVELS === 0, eraEnd = !last && L % ERA_LEVELS === 0, t = state.t, sr = RES.star[1], sk = sr / 50;
+  textFit(last ? 'أنهيت كل المواسم!' : seasonEnd ? `أنهيت الموسم ${seasonOf(L) + 1}!` : eraEnd ? `أنهيت ${ERAS[eraOf(L)].name}!` : 'أحسنت!', W / 2, RES.title, RES.size, MOS ? 368 : 420, '#7ef0b0', 'center', 800);
+  if (RES.mos && state.mos) drawResultMosaic(state.mos, t - state.winT - MOS_T0);
+  for (let k = 0; k < 3; k++) { const [x, y] = RES_STAR(k); drawStar(x, y, sr, false); } // the three places
   for (let k = 0; k < state.stars; k++) {
     const [tx, ty] = RES_STAR(k), fly = 0.4, u = clamp((t - (starLandT(k) - fly)) / fly, 0, 1); if (u <= 0) continue;
-    const q = easeOut(u), x = lerp(W / 2 + (k - 1) * 30, tx, q), y = lerp(1010, ty, q) - Math.sin(u * Math.PI) * 70;
+    const q = easeOut(u), x = lerp(W / 2 + (k - 1) * 30, tx, q), y = lerp(RES.y0 + RES.h + 80, ty, q) - Math.sin(u * Math.PI) * 70;
     const pop = clamp((t - starLandT(k)) / 0.28, 0, 1), sc = lerp(0.35, 1, q) * (1 + 0.3 * Math.sin(pop * Math.PI));
     ctx.save(); ctx.translate(x, y); ctx.rotate((1 - q) * -2.4); ctx.scale(sc, sc);
-    if (u >= 1) { const gl = ctx.createRadialGradient(0, 0, 8, 0, 0, 92); gl.addColorStop(0, 'rgba(255,220,110,0.5)'); gl.addColorStop(1, 'rgba(255,220,110,0)'); ctx.fillStyle = gl; ell(0, 0, 92, 92); ctx.fill(); }
-    drawStar(0, 0, 50, true); ctx.restore();
+    if (u >= 1) { const gl = ctx.createRadialGradient(0, 0, 8, 0, 0, 92 * sk); gl.addColorStop(0, 'rgba(255,220,110,0.5)'); gl.addColorStop(1, 'rgba(255,220,110,0)'); ctx.fillStyle = gl; ell(0, 0, 92 * sk, 92 * sk); ctx.fill(); }
+    drawStar(0, 0, sr, true); ctx.restore();
     const v = (t - starLandT(k)) / 0.55; // as it lands, small stars burst out of it and fade
     if (v > 0 && v < 1) for (let j = 0; j < 9; j++) {
-      const a = j * Math.PI * 2 / 9 + k * 0.5, r = 58 + 92 * easeOut(v), sx = tx + Math.cos(a) * r, sy = ty + Math.sin(a) * r * 0.9;
+      const a = j * Math.PI * 2 / 9 + k * 0.5, r = (58 + 92 * easeOut(v)) * sk, sx = tx + Math.cos(a) * r, sy = ty + Math.sin(a) * r * 0.9;
       ctx.globalAlpha = (1 - v) * 0.95; starPath(sx, sy, 9 * (1 - v * 0.5)); ctx.fillStyle = j % 2 ? '#fff3c4' : '#ffd34d'; ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
   const done = t > starLandT(2) + 0.1, best = state.stars > state.prevBest;
-  if (last) text(`مجموع النجوم: ${totalStars()} من ${tune.levels * 3}`, W / 2, 724, 30, '#ffd34d');
-  else if (seasonEnd) text(`نجوم الموسم: ${seasonStars(seasonOf(L))} من ${SEASON_LEVELS * 3}`, W / 2, 724, 30, '#ffd34d');
-  else if (best && done) text('أفضل نتيجة جديدة!', W / 2, 724, 30, '#ffd34d');
-  if (state.angryHit) text('غضب المسافرون من التأخير: نجمة أقل', W / 2, 724, 26, '#ff8a9a', 'center', 700);
+  if (last) text(`مجموع النجوم: ${totalStars()} من ${tune.levels * 3}`, W / 2, RES.line, 30, '#ffd34d');
+  else if (seasonEnd) text(`نجوم الموسم: ${seasonStars(seasonOf(L))} من ${SEASON_LEVELS * 3}`, W / 2, RES.line, 30, '#ffd34d');
+  else if (best && done) text('أفضل نتيجة جديدة!', W / 2, RES.line, 30, '#ffd34d');
+  if (state.angryHit) text('غضب المسافرون من التأخير: نجمة أقل', W / 2, RES.line, 26, '#ff8a9a', 'center', 700);
   { // the way on breathes a little
     const b = RES_BTNS.next, k = 1 + 0.016 * Math.sin(gt * 3.2), cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2;
     ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k); ctx.translate(-cx, -cy);
@@ -3235,6 +3346,8 @@ function drawResults() {
 
 // ---- Title: the name, continue, the era timeline -------------------------------------------------
 const TITLE_BTNS = { start: [150, 282, 420, 104], home: [56, 12, 76, 72], mute: [630, 12, 76, 72], stats: [430, 12, 186, 72] };
+const HAS_HOME = location.protocol.startsWith('http'); // the website has a way back to its games; the app has not
+const albumBtn = () => HAS_HOME ? [142, 12, 164, 72] : [56, 12, 190, 72];
 const eraRow = e => [40, 474 + e * 126, 640, 116];
 const SEASON_BTNS = { prev: [596, 404, 84, 64], next: [40, 404, 84, 64] }; // right to left: the earlier season is on the right
 function chevron(x, y, s, dir, col) { // a drawn arrow head: dir 1 points right, -1 left
@@ -3351,15 +3464,91 @@ function drawTitle() {
   ctx.save(); ctx.globalAlpha *= fa;
   (keys ? KEYS_HELP : HOWTO).forEach((c, i) => text(c, W / 2, 1160 + i * 42, keys ? 25 : 27, keys ? '#ffe2a8' : '#ffffff', 'center', 700));
   ctx.restore();
-  if (location.protocol.startsWith('http')) { glassButton(...TITLE_BTNS.home); drawIcon('home', TITLE_BTNS.home[0] + 38, TITLE_BTNS.home[1] + 36, 46, '#f4f8ff'); }
+  if (HAS_HOME) { glassButton(...TITLE_BTNS.home); drawIcon('home', TITLE_BTNS.home[0] + 38, TITLE_BTNS.home[1] + 36, 46, '#f4f8ff'); }
   glassButton(...TITLE_BTNS.mute); drawIcon(muted ? 'mute' : 'sound', TITLE_BTNS.mute[0] + 38, TITLE_BTNS.mute[1] + 36, 44, '#f4f8ff');
   const sb = TITLE_BTNS.stats;
   glassButton(...sb); drawIcon('chart', sb[0] + sb[2] - 30, sb[1] + 36, 38, '#f4f8ff');
   text('إحصائياتي', sb[0] + 70, sb[1] + 38, 26, '#ffffff');
-  if (OPEN_ALL) { // the review link says so, between the home button and the stats
-    ctx.fillStyle = 'rgba(255,190,61,0.95)'; rrect(144, 22, 274, 52, 26); ctx.fill();
-    textFit('تجربة: كل المراحل مفتوحة', 281, 49, 22, 250, '#2a1600', 'center', 800);
+  if (MOS) { // the album, with a count on it while a finished mosaic has not been looked at
+    const ab = albumBtn(), fresh = mosCount() - (save.album || 0);
+    glassButton(...ab, true, fresh > 0); mosIcon(ab[0] + ab[2] - 36, ab[1] + 36, 36); text('ألبومي', ab[0] + (ab[2] - 58) / 2 + 2, ab[1] + 38, 26, '#ffffff');
+    if (fresh > 0) { ctx.fillStyle = '#ef4444'; ell(ab[0] + 8, ab[1] + 8, 16, 16); ctx.fill(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke(); text(String(fresh), ab[0] + 8, ab[1] + 10, 20, '#ffffff', 'center', 800); }
   }
+  if (OPEN_ALL) { // the review link says so, between the buttons on the left and the stats
+    const [px, pw, label] = MOS ? [316, 106, 'تجربة'] : [144, 274, 'تجربة: كل المراحل مفتوحة'];
+    ctx.fillStyle = 'rgba(255,190,61,0.95)'; rrect(px, 22, pw, 52, 26); ctx.fill();
+    textFit(label, px + pw / 2, 49, 22, pw - 24, '#2a1600', 'center', 800);
+  }
+}
+
+// ---- "ألبومي": the mosaics, a season at a time -----------------------------------------------------
+const ALBUM_BTNS = { back: [630, 12, 76, 72], home: [210, 1176, 300, 84], play: [150, 916, 420, 100] };
+const ALBUM_SEASON = { prev: [596, 172, 84, 64], next: [40, 172, 84, 64] };
+const albumCard = k => k < 4 ? [376 - (k % 2) * 312, 262 + Math.floor(k / 2) * 278, 280, 210] : [220, 818, 280, 210]; // right to left, the fifth alone below
+let albumBig = -1, albumT = -9; // the chapter shown large (-1: the grid) and when it was opened
+function openAlbum() {
+  const n = mosCount(), fresh = n > (save.album || 0); let top = -1;
+  for (let ch = 0; ch < nChapters(); ch++) if (mosDone(ch)) top = ch;
+  viewSeason = fresh && top >= 0 ? Math.floor(top / EPS) : seasonOf(nextLevel()); // a mosaic just finished is the one to see
+  if ((save.album || 0) !== n) { save.album = n; persist(); }
+  albumBig = -1; scene = 'album'; listT = clock.now(); queueWorld(eraAt(viewSeason, 0), true); onLoaded(); sfx.ui(); events.push({ type: 'album', done: n });
+}
+function albumNext(ch) { // the first level of the chapter still to win that is open, or 0
+  for (let r = 0; r < ERA_LEVELS; r++) { const L = ch * ERA_LEVELS + r + 1; if (!((save.stars[L - 1] || 0) > 0) && L <= reach() && L <= tune.levels) return L; }
+  return 0;
+}
+function drawAlbum() {
+  drawBackground('title', null, -1);
+  ctx.fillStyle = 'rgba(4,6,14,0.72)'; ctx.fillRect(0, 0, W, H);
+  mosIcon(W / 2 + 96, 50, 40); text('ألبومي', W / 2 - 20, 52, 46, '#ffffff', 'center', 800);
+  text(`اكتملت ${mosCount()} من ${nChapters()} لوحة`, W / 2, 116, 26, '#ffe2a8');
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; rrect(28, 158, 672, 1000, 30); ctx.fill();
+  const gr = ctx.createLinearGradient(0, 150, 0, 1150); gr.addColorStop(0, '#1d2444'); gr.addColorStop(1, '#0d1226');
+  ctx.fillStyle = gr; rrect(24, 150, 672, 1000, 30); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,214,150,0.5)'; ctx.lineWidth = 2.5; ctx.stroke();
+  const vs = viewSeason;
+  seasonBar(vs, 172, ALBUM_SEASON);
+  for (let k = 0; k < EPS; k++) { // the five pictures come in one after another
+    const ch = vs * EPS + k; if (ch >= nChapters()) continue;
+    const [x, y, w, h] = albumCard(k), E = ERAS[eraAt(vs, k)], open = lvAt(vs, k, 0) <= reach(), n = mosLaid(ch);
+    const u = clamp((clock.now() - Math.max(sceneT, listT) - k * 0.05) / 0.3, 0, 1), q = 1 - Math.pow(1 - u, 3);
+    ctx.save(); ctx.globalAlpha *= q; ctx.translate(0, (1 - q) * 26);
+    drawMosaic(ch, mosMask(ch), x, y, w, mosFrameOf(ch));
+    if (!open) { ctx.fillStyle = 'rgba(6,8,18,0.5)'; ctx.fillRect(x, y, w, h); padlock(x + w / 2, y + h / 2 - 6, 58, '#e3e8f2'); }
+    textFit(E.name, x + w + 2, y + h + 38, 24, w - 64, open ? '#ffffff' : '#929db2', 'right', 800);
+    if (mosDone(ch)) checkMark(x + 16, y + h + 36, 22, '#7ef0b0'); else text(`${n}/${ERA_LEVELS}`, x, y + h + 38, 23, open ? '#ffe2a8' : '#7d8799', 'left', 800);
+    ctx.restore();
+  }
+  text('كل مرحلة تربحها تضع قطعة من لوحة عصرها', W / 2, 1112, 24, '#a9b8d2', 'center', 700);
+  bigButton(...ALBUM_BTNS.home, 'رجوع', 'secondary');
+  glassButton(...ALBUM_BTNS.back); drawIcon('back', ALBUM_BTNS.back[0] + 38, ALBUM_BTNS.back[1] + 36, 44, '#f4f8ff');
+  if (albumBig >= 0) drawAlbumBig();
+}
+function drawAlbumBig() { // one mosaic large: a bare region says which level lays it
+  const ch = albumBig, s = Math.floor(ch / EPS), E = ERAS[eraAt(s, ch % EPS)], P = mosPic(ch), mask = mosMask(ch), x = 40, y = 306, w = 640, h = w * MOS.h / MOS.w, t = w / MOS.w;
+  const q = easeOut(clamp((clock.now() - albumT) / 0.22, 0, 1));
+  ctx.fillStyle = `rgba(4,6,14,${0.9 * q})`; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.globalAlpha *= q; ctx.translate(W / 2, y + h / 2); ctx.scale(0.93 + 0.07 * q, 0.93 + 0.07 * q); ctx.translate(-W / 2, -(y + h / 2));
+  textOutline(E.name, W / 2, 196, E.name.length > 14 ? 48 : 56, '#ffffff', 'rgba(10,8,24,0.9)', 10);
+  text(`الموسم ${s + 1} · ${WORLDS[worldOf(s)].name}`, W / 2, 256, 26, `rgb(${E.accent})`);
+  drawMosaic(ch, mask, x, y, w, mosFrameOf(ch));
+  for (let r = 0; r < ERA_LEVELS && P; r++) if (!(mask >> r & 1)) {
+    const L = ch * ERA_LEVELS + r + 1, on = L <= reach(), cx = clamp(x + P.cent[r][0] * t, x + 84, x + w - 84), cy = y + P.cent[r][1] * t;
+    ctx.fillStyle = 'rgba(8,10,24,0.74)'; rrect(cx - 78, cy - 25, 156, 50, 25); ctx.fill();
+    ctx.strokeStyle = on ? 'rgba(255,226,168,0.7)' : 'rgba(170,180,200,0.4)'; ctx.lineWidth = 2; ctx.stroke();
+    text(`المرحلة ${L}`, cx + (on ? 0 : 14), cy + 2, 24, on ? '#ffe2a8' : '#aab4c8', 'center', 800);
+    if (!on) padlock(cx - 54, cy - 3, 24, '#aab4c8');
+  }
+  const st = mosStars(ch), n = mosLaid(ch), ly = y + h + 58;
+  if (mosDone(ch)) {
+    text(`اكتملت · نجومها ${st} من ${ERA_LEVELS * 3}`, W / 2, ly, 28, '#ffd34d', 'center', 800);
+    text(st >= ERA_LEVELS * 3 ? 'إطار ذهبي: كل نجومها عندك' : `الإطار الذهبي عند ${ERA_LEVELS * 3} نجمة`, W / 2, ly + 44, 24, '#cfdcf0', 'center', 700);
+  } else text(`وُضعت ${n} من ${ERA_LEVELS} قطع`, W / 2, ly, 28, '#ffe2a8', 'center', 800);
+  const L = albumNext(ch);
+  if (L) bigButton(...ALBUM_BTNS.play, `العب المرحلة ${L}`, 'primary');
+  else if (!mosDone(ch)) text('تُفتح مراحلها حين تصل إليها', W / 2, ALBUM_BTNS.play[1] + 40, 25, '#a9b8d2', 'center', 700);
+  text('اضغط في أي مكان للرجوع', W / 2, 1090, 23, '#8b98b4', 'center', 700);
+  ctx.restore();
 }
 
 // ---- The era screen: its five levels -------------------------------------------------------------
@@ -3741,12 +3930,14 @@ const scenes = {
     update() {
       if (pressed('Enter') || pressed('Space')) { playLevel(save.done ? 1 : nextLevel()); return; }
       if (pressed('KeyL')) { scene = 'stats'; statsEra = placeOf(nextLevel()); viewSeason = seasonOf(nextLevel()); statsClearT = -9; sfx.ui(); return; }
+      if (MOS && pressed('KeyA')) { openAlbum(); return; }
       if (pressed('ArrowRight')) stepSeason(-1); // right to left: the earlier season is on the right
       if (pressed('ArrowLeft')) stepSeason(1);
       let p;
       while ((p = takeTap())) {
         if (inRect(p, ...TITLE_BTNS.mute)) { setMuted(!muted); continue; }
-        if (location.protocol.startsWith('http') && inRect(p, ...TITLE_BTNS.home)) { location.href = '../../'; return; }
+        if (HAS_HOME && inRect(p, ...TITLE_BTNS.home)) { location.href = '../../'; return; }
+        if (MOS && inRect(p, ...albumBtn())) { openAlbum(); return; }
         if (inRect(p, ...TITLE_BTNS.stats)) { scene = 'stats'; statsEra = placeOf(nextLevel()); viewSeason = seasonOf(nextLevel()); statsClearT = -9; sfx.ui(); return; }
         if (inRect(p, ...TITLE_BTNS.start)) { playLevel(save.done ? 1 : nextLevel()); return; }
         if (inRect(p, ...SEASON_BTNS.prev)) { stepSeason(-1); continue; }
@@ -3758,6 +3949,31 @@ const scenes = {
       }
     },
     draw() { drawTitle(); },
+  },
+  album: {
+    update() {
+      if (albumBig >= 0) { // one mosaic large: play its next level, or anything else closes it
+        const L = albumNext(albumBig);
+        if (pressed('Escape') || pressed('Backspace')) { albumBig = -1; sfx.ui(); return; }
+        if ((pressed('Enter') || pressed('Space')) && L) { playLevel(L); return; }
+        let p;
+        while ((p = takeTap())) { if (L && inRect(p, ...ALBUM_BTNS.play)) { playLevel(L); return; } albumBig = -1; sfx.ui(); return; }
+        return;
+      }
+      if (pressed('Escape') || pressed('Backspace') || pressed('KeyA')) { scene = 'title'; sfx.ui(); return; }
+      if (pressed('ArrowRight')) stepSeason(-1);
+      if (pressed('ArrowLeft')) stepSeason(1);
+      let p;
+      while ((p = takeTap())) {
+        if (inRect(p, ...ALBUM_BTNS.back) || inRect(p, ...ALBUM_BTNS.home)) { scene = 'title'; sfx.ui(); return; }
+        if (inRect(p, ...ALBUM_SEASON.prev)) { stepSeason(-1); continue; }
+        if (inRect(p, ...ALBUM_SEASON.next)) { stepSeason(1); continue; }
+        for (let k = 0; k < EPS; k++) if (viewSeason * EPS + k < nChapters() && inRect(p, ...albumCard(k))) {
+          albumBig = viewSeason * EPS + k; albumT = clock.now(); sfx.ui(); events.push({ type: 'album-open', chapter: albumBig + 1 }); return;
+        }
+      }
+    },
+    draw() { drawAlbum(); },
   },
   era: {
     update() {
@@ -3862,7 +4078,10 @@ const scenes = {
   results: {
     update(dt) {
       state.t += dt; updatePlayWorld(dt);
-      if (!state.prefetched && state.t - state.winT > 1.3 && state.level < tune.levels) { state.prefetched = true; dealLevel(state.level + 1); } // dealt now, while the stars rest
+      const M = RES.mos && state.mos && state.mos.fresh ? state.mos : null, mu = state.t - state.winT - MOS_T0, mEnd = MOS_POUR + MOS_FALL;
+      if (M && mu > 0 && mu < mEnd) { const n = Math.floor(mu * 19); if (n !== state.mosTick) { state.mosTick = n; sfx.tile(mu / mEnd, n); } } // the tiles land: a soft run of ticks
+      if (M && !state.mosEnd && mu >= mEnd) { state.mosEnd = true; if (M.whole) sfx.mosaic(); else sfx.piece(); }
+      if (!state.prefetched && state.t - state.winT > (M ? MOS_T0 + mEnd + 0.4 : 1.3) && state.level < tune.levels) { state.prefetched = true; dealLevel(state.level + 1); } // dealt while the win screen rests (a pour is never interrupted by it)
       for (let k = state.starsIn || 0; k < state.stars && state.t >= starLandT(k); k++) { // a star reaches its place: its own note (the sparks are drawn with it)
         state.starsIn = k + 1; sfx.star(k);
       }
@@ -3892,7 +4111,7 @@ const scenes = {
 function waitingFor() {
   if (!titleImg.done) return -1;
   if (scene === 'figures') { const ids = [0, 1, 2, 3, 4].map(k => FIG_WORLD * EPS + k); if (ids.some(k => !LOAD[k].ready)) { ids.forEach(requestEra); return -2; } return null; }
-  if (scene === 'title' || scene === 'stats') return LOAD[bootEra].ready ? null : bootEra;
+  if (scene === 'title' || scene === 'stats' || scene === 'album') return LOAD[bootEra].ready ? null : bootEra;
   if (scene === 'play' || scene === 'over' || scene === 'results') { const e = eraOf(state.level); requestEra(e); return LOAD[e].ready ? null : e; }
   return null;
 }
@@ -3935,7 +4154,7 @@ function drawFrame() {
   if (fa > 0 && fadeOn) { ctx.fillStyle = `rgba(8,6,18,${0.6 * fa * fa})`; ctx.fillRect(0, 0, W, H); }
 }
 let shownScene = '', sceneT = -9, fadeOn = false;
-const FADES = { title: 1, era: 1, stats: 1, play: 1, unlock: 1 }; // the panels over the lot (results, stuck) pop in by themselves
+const FADES = { title: 1, era: 1, stats: 1, album: 1, play: 1, unlock: 1 }; // the panels over the lot (results, stuck) pop in by themselves
 function frame() { tick(); requestAnimationFrame(frame); }
 function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
 
