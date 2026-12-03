@@ -48,4 +48,7 @@ window.CONFIG = {
   limits_on: { value: 0, min: 0, max: 1, step: 1 },              // 1: every level from 13 on has its pour limit
   limit_extra: { value: 0, min: -4, max: 20, step: 1 },          // pours added to every limit (minus: tighter); a veiled level also gets veil_extra
   limit_nodes: { value: 3000, min: 200, max: 50000, step: 100 }, // states the "too few pours left" check may open after a pour
+  // L2 (the owner, 2026-12-03): with ads on, "فسد العطر" offers a drop of musk for a watched ad. Undo and restart stay free.
+  ads_more_pours: { value: 5, min: 3, max: 20, step: 1 },        // pours one drop adds (more when the solver proves these too few to finish)
+  ads_more_max: { value: 3, min: 1, max: 20, step: 1 },          // drops in one attempt (offline the app gives the help with no ad, so keep a cap)
 };

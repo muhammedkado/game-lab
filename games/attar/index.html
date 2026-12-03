@@ -19,10 +19,10 @@
 <body>
 <canvas id="game"></canvas>
 <script>if (document.fonts) [400, 700, 800].forEach(w => document.fonts.load(w + ' 32px Almarai', '\u0627\u0628\u062c\u062f abc').catch(() => {}));</script>
-<script src="config.js?v=bd8039c1"></script>
+<script src="config.js?v=ed4f9ce0"></script>
 <script src="levels.js?v=19ce5262"></script>
 <script src="limits.js?v=ac7dd290"></script>
-<script src="ads.js?v=0ecb578a"></script>
+<script src="ads.js?v=fc1e9435"></script>
 <script>
 'use strict';
 // Attar (عطّار): pour layered scented oils between glass flasks until each holds one scent.
@@ -33,7 +33,7 @@
 // ---- Built to be checked ----------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 // knobs added after the first release: a browser still holding an older config.js must not break
-const LATER = { veil_extra: 2, idle_nudge: 25, ads_on: 0, ads_free_hints: 2, ads_hint_pack: 3, ads_first_level: 5, ads_every_wins: 2, ads_gap: 150, ads_session_cap: 6, ads_test_seconds: 5, ads_test_skip: 2, limits_on: 0, limit_extra: 0, limit_nodes: 3000 };
+const LATER = { veil_extra: 2, idle_nudge: 25, ads_on: 0, ads_free_hints: 2, ads_hint_pack: 3, ads_first_level: 5, ads_every_wins: 2, ads_gap: 150, ads_session_cap: 6, ads_test_seconds: 5, ads_test_skip: 2, limits_on: 0, limit_extra: 0, limit_nodes: 3000, ads_more_pours: 5, ads_more_max: 3 };
 const tune = new Proxy({}, { get: (_, k) => (CONFIG[k] || { value: LATER[k] }).value }); // live: tune.speed is CONFIG.speed.value
 const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
 const W = 720, H = 1280;        // logical size: portrait phone
@@ -41,7 +41,7 @@ const PIXEL = false;
 const FONT = 'Almarai, "SF Arabic", "Geeza Pro", "Noto Sans Arabic", Tahoma, sans-serif'; // Almarai: vendor/almarai.css
 const TITLE = 'عطّار · Attar';
 const CONTROLS = ['اضغط قارورة لترفعها، ثم اضغط أخرى لتسكب', 'الأسهم والمسافة · U تراجع · H تلميح · R إعادة'];
-// keys also: D the daily flask and S the stats on the title, E the free small flask when stuck
+// keys also: D the daily flask and S the stats on the title, E the free small flask when stuck (L2: the drop of musk when spoiled)
 const TOUCH = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (_) { return false; } })(); // a phone: no key line on the title
 const OPEN_ALL = params.get('open') === 'all'; // the review link: every level open, kept in its own save
 // Ads (round 4, ads.js): off on the website, on in the Android app (its shell sets ads_on); ?ads=1 shows the test cards here.
@@ -443,7 +443,7 @@ const B = {
   pgNext: { x: 30, y: 762, w: 84, h: 84 }, pgPrev: { x: 606, y: 762, w: 84, h: 84 }, // Arabic pages turn leftwards
   next: { x: 150, y: 820, w: 420, h: 106 }, again: { x: 210, y: 946, w: 300, h: 88 },
   sUndo: { x: 380, y: 640, w: 230, h: 100 }, sRestart: { x: 110, y: 640, w: 230, h: 100 },
-  sExtra: { x: 100, y: 612, w: 520, h: 112 },
+  sExtra: { x: 100, y: 612, w: 520, h: 112 }, sMore: { x: 100, y: 612, w: 520, h: 112 },
   stats: { x: 528, y: 16, w: 80, h: 80 }, back: { x: 220, y: 1172, w: 280, h: 86 },
 };
 const TILE = k => ({ x: 70 + (3 - k % 4) * 150, y: 862 + Math.floor(k / 4) * 116, w: 130, h: 102 }); // a souk's twelve tiles, first on the right
@@ -502,6 +502,7 @@ function reset() {
     resAt: 0, starsShown: 0, s3: 0, s2: 0, press: null, log: null,
     hintsLeft: 0, offerSeen: {},
     limit: 0, out: false, short: false, // L1: the level's pour limit (0: none); out: none left; short: too few left to finish
+    limit0: 0, more: 0, moreBack: 0, mores: 0, // L2: the limit as dealt; the pours a drop of musk would add now (0: not offered) and the steps it goes back; drops used this attempt
   };
   SMALL = -1; LOCK = -1; LOCK_NEED = 0;
 }
@@ -553,7 +554,7 @@ function dealStep() {
 }
 function loadDeal(r) {
   const lv = state.level;
-  state.start = r.st.slice(); state.cap = r.cap; state.par = r.par; state.veil = r.veil; state.lock = r.lock; state.limit = r.limit || 0;
+  state.start = r.st.slice(); state.cap = r.cap; state.par = r.par; state.veil = r.veil; state.lock = r.lock; state.limit = state.limit0 = r.limit || 0;
   LOCK = r.lock ? r.lock[0] : -1; LOCK_NEED = r.lock ? r.lock[1] : 0;
   state.dealer = null;
   state.cursor = 0;
@@ -573,6 +574,7 @@ function markSeen() {
 function restartLevel(fresh) {
   SMALL = -1; state.lay = makeLayout(state.start.length, state.cap); // a restart puts the level back as dealt
   state.extraUsed = false; state.extraOk = null; state.time = 0;
+  state.limit = state.limit0; state.more = state.moreBack = 0; state.mores = 0; // L2: a restart takes back the musk's pours
   if (!fresh) playLog.row(q => { q.a++; });
   state.st = state.start.slice();
   const half = Math.floor(state.cap / 2); // the light veil hides the lower half, the dark one all but the top
@@ -654,6 +656,8 @@ function afterChange(poured) {
   if (state.limit && state.moves >= state.limit) { // L1: no pour left of the limit; undo gives pours back
     state.out = true; state.sel = -1; events.push({ type: 'out' });
     if (poured) playLog.row(q => { q.o = (q.o || 0) + 1; });
+    const m = adsOn() && state.mores < tune.ads_more_max ? moreFor() : null; // L2: worked out once, so the button keeps its number
+    state.more = m ? m.n : 0; state.moreBack = m ? m.back : 0;
     return;
   }
   if (!legalMoves(state.st, cap).length) {
@@ -709,12 +713,55 @@ function addExtraFlask() {
   playLog.row(q => { q.e++; });
   afterChange(false);
 }
+/**
+ * L2 (the owner, 2026-12-03: "if he wants to go on, let him watch the ad"): when the perfume has spoiled, a drop
+ * of musk, by a watched ad, lets it bear more pours, so a watched ad always leaves a way to finish:
+ *   - from here when an answer exists from here, else from the latest earlier position that has one (the drop
+ *     goes back there: random play spoils mostly where no answer is left at all);
+ *   - ads_more_pours, or more when the solver proves those too few from that position.
+ * Returns { n, back }, or null (no button) when the searches find nothing within hint_nodes.
+ * Only with ads on: with ads off a free drop would erase the limit. Undo and restart stay free.
+ */
+function moreFor() {
+  const base = tune.ads_more_pours, cap = state.cap, U = state.undo;
+  let budget = tune.hint_nodes; // for all the searches together
+  for (let k = 0; k <= U.length && budget > 0; k++) {
+    const st = k ? U[U.length - k].st : state.st; // k steps back the perfume can bear k pours, plus the drop's
+    if (!legalMoves(st, cap).length) continue;
+    const b = within(st, cap, k + base, Math.min(budget, tune.limit_nodes), 2); budget -= b.opened;
+    if (b.found) return { n: base, back: k };
+    const r = solve(st, cap, 2, Math.max(1, Math.min(budget, tune.hint_nodes))); budget -= r.opened;
+    if (r.found) return { n: Math.max(base, r.path.length - k), back: k };
+  }
+  return null;
+}
+const canMore = () => state.out && adsOn() && state.more > 0 && state.mores < tune.ads_more_max && state.phase === 'play';
+const stepsWord = n => n === 1 ? 'خطوة واحدة' : n === 2 ? 'خطوتين' : n >= 3 && n <= 10 ? `${n} خطوات` : `${n} خطوة`;
+function askMore() {
+  if (!canMore() || ADS.busy) return;
+  const lv = state.level, start = state.start, n = state.more, back = state.moreBack;
+  ADS.rewarded('more_pours', `قطرة مسك: ${poursWord(n)} أخرى`).then(ok => {
+    if (scene !== 'play' || state.level !== lv || state.start !== start || !canMore()) return;
+    if (!ok) { state.msg = 'لم يكتمل الإعلان: لا مسك هذه المرة'; return; }
+    for (let k = 0; k < back; k++) popUndo();
+    state.limit += n; state.mores++; state.more = state.moreBack = 0;
+    state.msg = back ? `ثبّتت قطرة المسك العطر، وعادت بك ${stepsWord(back)} إلى طريق ممكن` : 'ثبّتت قطرة المسك العطر';
+    sfx.extra(); events.push({ type: 'more', n, back });
+    playLog.row(q => { q.m = (q.m || 0) + 1; });
+    afterChange(false);
+  });
+}
 function undo() {
-  const u = state.undo.pop(); if (!u || state.phase === 'won') return;
+  if (state.phase === 'won' || !popUndo()) return;
+  sfx.drop(); afterChange(false);
+}
+/** One step back, with no sound and no checks (undo, and the drop of musk going back several). */
+function popUndo() {
+  const u = state.undo.pop(); if (!u) return false;
   finishAnim(); state.st = u.st; state.moves = u.moves; state.sel = -1; state.hint = null; state.idle = 0;
   state.hidden = u.hidden.map((a, i) => a.map((h, k) => h && !(state.seen[i] && state.seen[i][k]))); // R1: what was seen stays seen
   state.bursts = [];
-  sfx.drop(); afterChange(false);
+  return true;
 }
 /** A1: the hint button. On the website every hint is free; with ads on an attempt has ads_free_hints, then one ad gives ads_hint_pack more. */
 function useHint() {
@@ -1303,16 +1350,34 @@ function drawStuck() {
   drawButton(B.sUndo, 'تراجع', null, !offer);
   drawButton(B.sRestart, 'إعادة', null);
 }
-/** L1: the limit is used up and the flasks are not done: the perfume has spoiled. Undo brings it back; nothing here costs an ad. */
+/** L2: whether the spoiled panel offers the drop of musk; places its buttons. */
+function outOffer() {
+  const offer = canMore();
+  B.sUndo.y = B.sRestart.y = offer ? 746 : 640;
+  return offer;
+}
+/** L1: the limit is used up and the flasks are not done: the perfume has spoiled. Undo brings it back, free.
+ * L2: with ads on, a drop of musk (a watched ad) lets it bear more pours; undo and restart stay free. */
 function drawOut() {
-  B.sUndo.y = B.sRestart.y = 640;
+  const offer = outOffer();
   ctx.fillStyle = 'rgba(15,8,4,0.66)'; ctx.fillRect(0, 0, W, H);
-  const top = 470, h = 300;
+  const top = offer ? 430 : 470, h = offer ? 450 : 300;
   ctx.fillStyle = '#3a2412'; rr(70, top, W - 140, h, 28); ctx.fill(); ctx.strokeStyle = '#d6a44c'; ctx.lineWidth = 3; ctx.stroke();
   text('فسد العطر', W / 2, top + 62, 48, '#ffe2c4', 'center', 'bold');
-  ['كثر السكب فطار عبيره', `التراجع يعيده: جرّب ${poursWord(state.limit)} أو أقل`]
+  const second = !offer ? `التراجع يعيده: جرّب ${poursWord(state.limit)} أو أقل`
+    : state.moreBack ? 'ولا حل من هنا: المسك يعيدك إلى طريق ممكن' : 'قطرة مسك تثبّته، والتراجع والإعادة مجانا';
+  ['كثر السكب فطار عبيره', second]
     .forEach((ln, k) => text(ln, W / 2, top + 128 + (k - 0.5) * 34, 27, '#e9d3a8', 'center', 'bold'));
-  drawButton(B.sUndo, 'تراجع', null, true);
+  if (offer) {
+    const b = B.sMore;
+    drawButton(b, '', null, true);
+    const yy = b.y + (state.btnDown === b ? 3 : 0);
+    iconDrop(b.x + b.w - 64, yy + b.h / 2 + 4, 62, '#3a2008');
+    text('قطرة مسك', b.x + b.w / 2 - 34, yy + b.h / 2 - 16, 34, '#3a2008', 'center', 'bold');
+    text(`تثبّت العطر لـ ${poursWord(state.more)} أخرى`, b.x + b.w / 2 - 34, yy + b.h / 2 + 26, 24, '#5a3410', 'center', 'bold');
+    seeOffer('more_pours'); adPill(b.x + 14, b.y - 18);
+  }
+  drawButton(B.sUndo, 'تراجع', null, !offer);
   drawButton(B.sRestart, 'إعادة', null);
 }
 function drawControls() {
@@ -1495,7 +1560,7 @@ const scenes = {
       if (state.hint && state.t - state.hint.t > tune.hint_time) state.hint = null;
       if (state.phase === 'won') { if (state.t >= state.winAt && !state.anim) finishLevel(); return; }
       if (!state.stuck && !state.out) { state.time += dt; state.idle += dt; } // S1: the play log's time (not shown in play); idle: time since the last pour
-      if (pressed('KeyE')) askExtraFlask();
+      if (pressed('KeyE')) { if (state.out) askMore(); else askExtraFlask(); }
       const n = state.st.length, lay = state.lay;
       if (pressed('ArrowRight')) { state.kbd = true; state.cursor = (state.cursor + 1) % n; }
       if (pressed('ArrowLeft')) { state.kbd = true; state.cursor = (state.cursor + n - 1) % n; }
@@ -1513,7 +1578,7 @@ const scenes = {
     pointer(ev) {
       if (handleMute(ev)) return;
       if (state.phase === 'deal') return;
-      const btns = state.out ? ['menu', 'sUndo', 'sRestart', 'undo', 'restart']
+      const btns = state.out ? [...(outOffer() ? ['sMore'] : []), 'menu', 'sUndo', 'sRestart', 'undo', 'restart']
         : state.stuck ? [...(stuckOffer() ? ['sExtra'] : []), 'menu', 'sUndo', 'sRestart', 'undo', 'restart'] : ['menu', 'undo', 'hint', 'restart'];
       if (ev.type === 'down') {
         state.kbd = false;
@@ -1534,6 +1599,7 @@ const scenes = {
         else if (k === 'hint') useHint();
         else if (k === 'restart' || k === 'sRestart') restartLevel(false);
         else if (k === 'sExtra') askExtraFlask();
+        else if (k === 'sMore') askMore();
       }
     },
     draw() {

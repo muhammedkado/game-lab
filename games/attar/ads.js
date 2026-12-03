@@ -13,6 +13,7 @@
 // Placements, and the rules the game follows (config.js holds the numbers):
 //   hint           rewarded      the hint button, after the attempt's free hints: a few more hints
 //   small_flask    rewarded      "لا توجد سكبات": the small extra flask, once per attempt
+//   more_pours     rewarded      "فسد العطر" (pour limits on): a drop of musk, more pours, ads_more_max per attempt
 //   between_levels interstitial  only after a win, on "المستوى التالي": never after being stuck, never on
 //                                a restart, never before the results card, never on the way into a new souk,
 //                                never before ads_first_level, and never too soon after another ad
