@@ -660,8 +660,8 @@ function afterChange(poured) {
     state.stuck = true; events.push({ type: 'stuck' });
     playLog.row(q => { q.s++; });
     if (!state.extraUsed) { // T1: would the free small flask open a way out? The solver says when it can.
-      const old = SMALL; SMALL = state.st.length;
-      const r = solve([...state.st, ''], cap, 3, tune.hint_nodes);
+      const old = SMALL; SMALL = state.st.length; // L1: on a limited level, an answer must also fit in the pours left
+      const r = state.limit ? within([...state.st, ''], cap, state.limit - state.moves, tune.hint_nodes, 2) : solve([...state.st, ''], cap, 3, tune.hint_nodes);
       SMALL = old;
       state.extraOk = r.found ? true : r.exhausted ? false : null;
     }
