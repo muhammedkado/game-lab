@@ -43,4 +43,9 @@ window.CONFIG = {
   ads_session_cap: { value: 6, min: 0, max: 30, step: 1 },     // most between-levels ads in one visit
   ads_test_seconds: { value: 5, min: 0.2, max: 30, step: 0.2 }, // how long a test card runs
   ads_test_skip: { value: 2, min: 0, max: 30, step: 0.5 },     // seconds before a between-levels test card can be skipped
+  // Pour limits (round 5, L1). Off here until the owner says; ?limits=1 in the address turns them on.
+  // limits.js (tools/attar-limits.js) holds each level's limit from 13 on. Undo gives pours back.
+  limits_on: { value: 0, min: 0, max: 1, step: 1 },              // 1: every level from 13 on has its pour limit
+  limit_extra: { value: 0, min: -4, max: 20, step: 1 },          // pours added to every limit (minus: tighter); a veiled level also gets veil_extra
+  limit_nodes: { value: 3000, min: 200, max: 50000, step: 100 }, // states the "too few pours left" check may open after a pour
 };

@@ -19,8 +19,9 @@
 <body>
 <canvas id="game"></canvas>
 <script>if (document.fonts) [400, 700, 800].forEach(w => document.fonts.load(w + ' 32px Almarai', '\u0627\u0628\u062c\u062f abc').catch(() => {}));</script>
-<script src="config.js?v=17870d3c"></script>
+<script src="config.js?v=bd8039c1"></script>
 <script src="levels.js?v=19ce5262"></script>
+<script src="limits.js?v=ac7dd290"></script>
 <script src="ads.js?v=0ecb578a"></script>
 <script>
 'use strict';
@@ -32,7 +33,7 @@
 // ---- Built to be checked ----------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 // knobs added after the first release: a browser still holding an older config.js must not break
-const LATER = { veil_extra: 2, idle_nudge: 25, ads_on: 0, ads_free_hints: 2, ads_hint_pack: 3, ads_first_level: 5, ads_every_wins: 2, ads_gap: 150, ads_session_cap: 6, ads_test_seconds: 5, ads_test_skip: 2 };
+const LATER = { veil_extra: 2, idle_nudge: 25, ads_on: 0, ads_free_hints: 2, ads_hint_pack: 3, ads_first_level: 5, ads_every_wins: 2, ads_gap: 150, ads_session_cap: 6, ads_test_seconds: 5, ads_test_skip: 2, limits_on: 0, limit_extra: 0, limit_nodes: 3000 };
 const tune = new Proxy({}, { get: (_, k) => (CONFIG[k] || { value: LATER[k] }).value }); // live: tune.speed is CONFIG.speed.value
 const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
 const W = 720, H = 1280;        // logical size: portrait phone
@@ -47,6 +48,9 @@ const OPEN_ALL = params.get('open') === 'all'; // the review link: every level o
 if (params.get('ads') === '1' && CONFIG.ads_on) CONFIG.ads_on.value = 1;
 const ADS = window.Ads || { busy: false, offered() {}, noteWin() {}, rewarded: () => Promise.resolve(true), interstitialDue: () => false, interstitial: () => Promise.resolve() };
 const adsOn = () => tune.ads_on > 0;
+// L1 (round 5): pour limits from level 13, off until the owner says (config.js limits_on); ?limits=1 turns them on here.
+if (params.get('limits') === '1') CONFIG.limits_on = { value: 1, min: 0, max: 1, step: 1 };
+const limitsOn = () => tune.limits_on > 0;
 const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
 const CHEAP = params.get('render') === 'cheap';
 let seed;
@@ -311,15 +315,58 @@ function solveAny(st, cap, w, nodeCap) { // the hint and the dealer: near-shorte
   if (!r.found && !r.exhausted) r = solve(st, cap, Math.max(3, w * 2), nodeCap);
   return r;
 }
+/**
+ * L1: an answer in at most `budget` pours, or proof that there is none. Weighted A* that drops every
+ * state whose pours so far plus hScore pass the budget (hScore never overestimates: a pour lowers it by
+ * one at most), and opens a state again when it is reached in fewer pours, so exhausted without found
+ * proves the pours left are not enough whatever the weight. A weight above 1 finds an answer sooner.
+ */
+function within(start, cap, budget, nodeCap, w = 1) {
+  if (hScore(start) > budget) return { found: false, path: null, exhausted: true, opened: 0 };
+  const heap = new Heap(), best = new Map();
+  heap.push({ st: start, g: 0, parent: null, move: null, f: w * hScore(start) });
+  best.set(stateKey(start), 0);
+  let opened = 0;
+  while (heap.size) {
+    const node = heap.pop();
+    if (best.get(stateKey(node.st)) < node.g) continue;
+    if (isSolved(node.st, cap)) { const path = []; for (let n = node; n.parent; n = n.parent) path.push(n.move); return { found: true, path: path.reverse(), exhausted: false, opened }; }
+    if (++opened > nodeCap) return { found: false, path: null, exhausted: false, opened };
+    for (const m of solverMoves(node.st, cap)) {
+      const s = applyPour(node.st, m[0], m[1], m[2]), k = stateKey(s), g = node.g + 1, old = best.get(k);
+      if (old !== undefined && old <= g) continue;
+      const h = hScore(s);
+      if (g + h > budget) continue;
+      best.set(k, g);
+      heap.push({ st: s, g, parent: node, move: m, f: g + w * h });
+    }
+  }
+  return { found: false, path: null, exhausted: true, opened };
+}
 
 // ---- Levels ------------------------------------------------------------------------------
 // The levels are baked (levels.js, written by tools/attar-levels.js): eight souks of twelve.
 // Only the daily flask (level 0) is dealt here, live, and proven by the solver before it is shown.
 const PER = 12; // levels in a souk: one page of tiles on the title
-const DATA = (window.LEVEL_DATA || []).map(d => {
+const DATA = (window.LEVEL_DATA || []).map((d, n) => {
   const st = d.s.split(','), cap = Math.max(...st.map(f => f.length));
-  return { st, cap, par: d.p, veil: d.v || 0, hard: !!d.h, lock: d.lock || null, empties: st.filter(f => !f.length).length };
+  return { lv: n + 1, st, cap, par: d.p, veil: d.v || 0, hard: !!d.h, lock: d.lock || null, empties: st.filter(f => !f.length).length };
 });
+/**
+ * L1: the most pours a level allows, 0 for none. limits.js (tools/attar-limits.js) holds each level's
+ * limit from 13 on; a veiled level gets veil_extra more, as its stars do. Never below the par: the par's
+ * own answer always fits. The first souk and the daily flask have none.
+ */
+function limitOf(lv) {
+  const base = lv >= 1 && limitsOn() ? (window.LEVEL_LIMITS || {})[lv] : 0;
+  if (!base) return 0;
+  const d = DATA[lv - 1];
+  return Math.max(d.par, base + tune.limit_extra + (d.veil ? tune.veil_extra : 0));
+}
+/** Arabic counting for pours: سكبة واحدة، سكبتان، 3 سكبات ... 10 سكبات، 11 سكبة ... */
+const poursWord = n => n === 1 ? 'سكبة واحدة' : n === 2 ? 'سكبتين' : n >= 3 && n <= 10 ? `${n} سكبات` : `${n} سكبة`; // after a verb or a preposition
+// L1 in the shop's own words (the owner, 2026-12-03): every pour lets some of the scent fly off; poured too
+// often, the perfume spoils (فسد العطر). Undo brings the scent back.
 const LEVELS = DATA.length;
 // Each souk has its own wall: [top, bottom, panel, panel, grain, arch line] and the arch's shape.
 const SOUKS = [
@@ -340,6 +387,7 @@ const wallOf = lv => lv === 0 ? dateKey() % PAGES : soukOf(lv); // the daily fla
 /** What makes a level its kind, for the line under its name and for the first-time notes. */
 function kindsOf(d) {
   const out = [];
+  if (d.lv && limitOf(d.lv)) out.push('limit');
   if (d.lock) out.push('lock');
   if (d.empties === 1) out.push('tight');
   if (d.cap > tune.capacity) out.push('tall');
@@ -356,6 +404,7 @@ const flasksWord = n => n === 1 ? 'قارورة واحدة' : n === 2 ? 'قار�
 function introMsg(lv) {
   const d = DATA[lv - 1], first = k => FIRST_AT[k] === lv;
   if (lv === 1) return 'ارفع قارورة، ثم اسكب فوق العطر نفسه أو في قارورة فارغة';
+  if (first('limit')) return 'من هنا العطور رقيقة: إن كثر سكبها فسدت، والتراجع يعيد عبيرها';
   if (first('lock')) return `قارورة مختومة بالشمع: تنفتح بعد أن تكمل ${flasksWord(d.lock[1])}`;
   if (first('tight')) return 'رف ضيق: قارورة فارغة واحدة فقط، فكّر قبل أن تسكب';
   if (first('tall')) return 'قوارير طويلة: كل واحدة تتسع لخمس طبقات';
@@ -452,6 +501,7 @@ function reset() {
     veil: 0, lock: null, lockAt: -1, seen: [], bursts: [], sparks: [], idle: 0, soukDone: false,
     resAt: 0, starsShown: 0, s3: 0, s2: 0, press: null, log: null,
     hintsLeft: 0, offerSeen: {},
+    limit: 0, out: false, short: false, // L1: the level's pour limit (0: none); out: none left; short: too few left to finish
   };
   SMALL = -1; LOCK = -1; LOCK_NEED = 0;
 }
@@ -491,7 +541,7 @@ function startLevel(lv) {
     return;
   }
   const d = DATA[lv - 1];
-  loadDeal({ st: d.st, par: d.par, cap: d.cap, veil: d.veil, hard: d.hard, lock: d.lock });
+  loadDeal({ st: d.st, par: d.par, cap: d.cap, veil: d.veil, hard: d.hard, lock: d.lock, limit: limitOf(lv) });
 }
 function dealStep() {
   const d = state.dealer;
@@ -503,7 +553,7 @@ function dealStep() {
 }
 function loadDeal(r) {
   const lv = state.level;
-  state.start = r.st.slice(); state.cap = r.cap; state.par = r.par; state.veil = r.veil; state.lock = r.lock;
+  state.start = r.st.slice(); state.cap = r.cap; state.par = r.par; state.veil = r.veil; state.lock = r.lock; state.limit = r.limit || 0;
   LOCK = r.lock ? r.lock[0] : -1; LOCK_NEED = r.lock ? r.lock[1] : 0;
   state.dealer = null;
   state.cursor = 0;
@@ -532,7 +582,7 @@ function restartLevel(fresh) {
   state.moves = 0; state.undo = []; state.sel = -1; state.anim = null; state.hint = null; state.hintUsed = false;
   state.sealedAt = state.st.map(f => isSealed(f, state.cap) ? 0 : -1);
   state.lockAt = LOCK >= 0 && !isLocked(state.st, state.cap) ? 0 : -1;
-  state.phase = 'play'; state.stuck = false; state.dead = false; state.plan = null; state.winAt = 0;
+  state.phase = 'play'; state.stuck = false; state.dead = false; state.out = false; state.short = false; state.plan = null; state.winAt = 0;
   state.bursts = []; state.sparks = []; state.idle = 0;
   state.hintsLeft = tune.ads_free_hints; state.offerSeen = {}; // A1: with ads on, an attempt starts with its free hints
   if (!fresh) { sfx.ui(); state.msg = null; }
@@ -543,7 +593,7 @@ function restartLevel(fresh) {
 function pushUndo() { state.undo.push({ st: state.st.slice(), hidden: state.hidden.map(a => a.slice()), moves: state.moves }); }
 function finishAnim() { state.anim = null; }
 function tapFlask(f) {
-  if (state.phase !== 'play') return;
+  if (state.phase !== 'play' || state.out) return;
   state.msg = state.level === 1 ? state.msg : null;
   const cap = state.cap;
   if (f === LOCK && isLocked(state.st, cap)) { // R3: the wax says how many finished flasks it still waits for
@@ -599,8 +649,13 @@ function afterChange(poured) {
     }
     if (!open) state.lockAt = -1;
   }
-  state.stuck = false; state.dead = false;
+  state.stuck = false; state.dead = false; state.out = false; state.short = false;
   if (isSolved(state.st, cap)) { state.winAt = state.t + delay + 0.9; state.phase = 'won'; return; }
+  if (state.limit && state.moves >= state.limit) { // L1: no pour left of the limit; undo gives pours back
+    state.out = true; state.sel = -1; events.push({ type: 'out' });
+    if (poured) playLog.row(q => { q.o = (q.o || 0) + 1; });
+    return;
+  }
   if (!legalMoves(state.st, cap).length) {
     state.stuck = true; events.push({ type: 'stuck' });
     playLog.row(q => { q.s++; });
@@ -614,6 +669,10 @@ function afterChange(poured) {
   }
   const r = solve(state.st, cap, 3, tune.dead_nodes);
   if (!r.found && r.exhausted) { state.dead = true; events.push({ type: 'dead' }); }
+  else if (state.limit) { // L1: said only when proven: no answer fits in the pours left
+    const b = within(state.st, cap, state.limit - state.moves, tune.limit_nodes, 2);
+    if (!b.found && b.exhausted) { state.short = true; events.push({ type: 'short' }); }
+  }
   updatePlan();
 }
 function updatePlan() { // level 1: the drawn hand follows the solver's next move
@@ -660,23 +719,44 @@ function undo() {
 /** A1: the hint button. On the website every hint is free; with ads on an attempt has ads_free_hints, then one ad gives ads_hint_pack more. */
 function useHint() {
   if (state.phase !== 'play' || ADS.busy) return;
+  if (state.out || state.short) { // L1: nothing to hint from here; it costs nothing and says why
+    state.msg = state.out ? 'فسد العطر: تراجع بضع خطوات ليعود عبيره' : 'من هنا سيفسد العطر قبل أن تكتمل القوارير: تراجع';
+    sfx.nope(); return;
+  }
   if (!adsOn()) { showHint(); return; }
-  if (state.hintsLeft > 0) { state.hintsLeft--; showHint(); return; }
+  if (state.hintsLeft > 0) { state.hintsLeft--; if (!showHint()) state.hintsLeft++; return; }
   const lv = state.level, start = state.start;
   ADS.rewarded('hint', tune.ads_hint_pack > 1 ? `${tune.ads_hint_pack} تلميحات` : 'تلميح').then(ok => {
     if (scene !== 'play' || state.level !== lv || state.start !== start || state.phase !== 'play') return;
-    if (ok) { state.hintsLeft = Math.max(0, tune.ads_hint_pack - 1); showHint(); } else state.msg = 'لم يكتمل الإعلان: لا تلميح';
+    if (ok) { state.hintsLeft = Math.max(0, tune.ads_hint_pack - 1); if (!showHint()) state.hintsLeft++; } else state.msg = 'لم يكتمل الإعلان: لا تلميح';
   });
 }
-function showHint() {
-  if (state.phase !== 'play') return;
+/** The next pour of an answer. L1: on a limited level, of an answer that fits in the pours left. */
+function hintPath() {
   const r = solveAny(state.st, state.cap, tune.hint_weight, tune.hint_nodes);
+  if (!state.limit || !r.found) return r;
+  const left = state.limit - state.moves;
+  if (r.path.length <= left) return r;
+  const b = within(state.st, state.cap, left, tune.hint_nodes, 2);
+  if (b.found) return b;
+  if (b.exhausted) { state.short = true; return { found: false, short: true }; }
+  return { found: false, unsure: true }; // too big to settle on this phone: no move rather than a wrong one
+}
+/** Shows a hint; false when none was shown and the hint should not count (the player keeps it). */
+function showHint() {
+  if (state.phase !== 'play') return false;
+  const r = hintPath();
+  if (r.unsure || r.short) {
+    state.msg = r.short ? 'من هنا سيفسد العطر قبل أن تكتمل القوارير: تراجع' : 'لم أجد طريقا قبل أن يفسد العطر: تراجع خطوة وجرّب';
+    sfx.nope(); state.idle = 0; return false;
+  }
   state.hintUsed = true; state.idle = 0; playLog.row(q => { q.h++; });
   if (r.found && r.path.length) {
     state.hint = { i: r.path[0][0], j: r.path[0][1], t: state.t }; sfx.hint();
     state.cursor = state.sel === r.path[0][0] ? r.path[0][1] : r.path[0][0];
     events.push({ type: 'hint', i: r.path[0][0], j: r.path[0][1] });
   } else { state.dead = true; state.msg = 'لا حل من هنا: تراجع بضع سكبات'; sfx.nope(); }
+  return true;
 }
 function finishLevel() {
   const extra = state.moves - state.par;
@@ -1145,11 +1225,34 @@ function drawHud() {
     const d = state.daily ? null : DATA[state.level - 1];
     const note = !d ? '' : d.cap < tune.capacity ? ' · قوارير ضيقة' : d.cap > tune.capacity ? ' · قوارير طويلة' : d.empties === 1 ? ' · رف ضيق' : '';
     text(`السكبات ${state.moves} · الهدف ${state.par}${note}`, W / 2, 196, 28, '#e9d3a8');
+    if (state.limit && scene === 'play') drawLeft();
   }
+}
+/** L1: the pours the perfume can still bear, in a pill under the line: gold, amber near the end, red when spoiled. */
+function drawLeft() {
+  const left = Math.max(0, state.limit - state.moves), low = left <= Math.max(2, Math.ceil(state.limit * 0.12));
+  const s2 = left ? `يحتمل العطر ${poursWord(left)}` : 'فسد العطر';
+  setFont(27, 'bold'); ctx.direction = 'rtl'; const tw = ctx.measureText(s2).width; ctx.direction = 'ltr';
+  const w = tw + 96, h = 46, x = W / 2 - w / 2, y = 222;
+  const fill = !left ? '#6a1d12' : low ? '#5a3a0c' : '#3a2412', edge = !left ? '#ff8f6e' : low ? '#ffb347' : '#d6a44c';
+  const beat = low && state.phase === 'play' ? 1 + 0.04 * Math.max(0, Math.sin(state.t * 6)) : 1;
+  ctx.save(); ctx.translate(W / 2, y + h / 2); ctx.scale(beat, beat); ctx.translate(-W / 2, -(y + h / 2));
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; rr(x + 1, y + 4, w, h, h / 2); ctx.fill();
+  ctx.fillStyle = fill; rr(x, y, w, h, h / 2); ctx.fill(); ctx.strokeStyle = edge; ctx.lineWidth = 2.5; ctx.stroke();
+  iconDrop(x + w - 34, y + h / 2, 26, edge);
+  text(s2, W / 2 - 14, y + h / 2 + 1, 27, !left ? '#ffe1d6' : '#ffe7b6', 'center', 'bold');
+  ctx.restore();
+}
+/** A small falling drop: the pours. */
+function iconDrop(x, y, s, c) {
+  ctx.fillStyle = c; ctx.beginPath();
+  ctx.moveTo(x, y - s * 0.5); ctx.bezierCurveTo(x + s * 0.42, y - s * 0.02, x + s * 0.36, y + s * 0.46, x, y + s * 0.46);
+  ctx.bezierCurveTo(x - s * 0.36, y + s * 0.46, x - s * 0.42, y - s * 0.02, x, y - s * 0.5); ctx.fill();
 }
 function drawBanner() {
   let msg = state.msg, warn = false;
   if (state.dead && !state.stuck) { msg = 'طريق مسدود: لا حل من هنا، تراجع خطوة'; warn = true; }
+  else if (state.short && !state.stuck && !state.out) { msg = 'من هنا سيفسد العطر قبل أن تكتمل القوارير: تراجع'; warn = true; } // L1
   if (!msg || state.phase === 'deal') return;
   let lines = wrap(msg, 27, W - 100, 'bold');
   if (lines.length === 2) { // two lines: break them near the middle, never one word alone on the second
@@ -1200,8 +1303,20 @@ function drawStuck() {
   drawButton(B.sUndo, 'تراجع', null, !offer);
   drawButton(B.sRestart, 'إعادة', null);
 }
+/** L1: the limit is used up and the flasks are not done: the perfume has spoiled. Undo brings it back; nothing here costs an ad. */
+function drawOut() {
+  B.sUndo.y = B.sRestart.y = 640;
+  ctx.fillStyle = 'rgba(15,8,4,0.66)'; ctx.fillRect(0, 0, W, H);
+  const top = 470, h = 300;
+  ctx.fillStyle = '#3a2412'; rr(70, top, W - 140, h, 28); ctx.fill(); ctx.strokeStyle = '#d6a44c'; ctx.lineWidth = 3; ctx.stroke();
+  text('فسد العطر', W / 2, top + 62, 48, '#ffe2c4', 'center', 'bold');
+  ['كثر السكب فطار عبيره', `التراجع يعيده: جرّب ${poursWord(state.limit)} أو أقل`]
+    .forEach((ln, k) => text(ln, W / 2, top + 128 + (k - 0.5) * 34, 27, '#e9d3a8', 'center', 'bold'));
+  drawButton(B.sUndo, 'تراجع', null, true);
+  drawButton(B.sRestart, 'إعادة', null);
+}
 function drawControls() {
-  const pulse = (state.dead || state.stuck) ? 0.45 + 0.45 * Math.sin(state.t * 7) : 0;
+  const pulse = (state.dead || state.stuck || state.out || state.short) ? 0.45 + 0.45 * Math.sin(state.t * 7) : 0;
   drawButton(B.undo, 'تراجع', iconUndo, false, pulse, state.undo.length > 0);
   const nudge = tune.idle_nudge > 0 && state.idle > tune.idle_nudge && state.phase === 'play' && !state.stuck ? 0.25 + 0.25 * Math.sin(state.t * 4) : 0;
   drawButton(B.hint, 'تلميح', iconBulb, false, nudge, state.phase === 'play'); // a quiet glow after a long pause
@@ -1213,7 +1328,7 @@ function drawControls() {
       text(String(state.hintsLeft), b.x + b.w - 16, b.y + 4, 26, '#2a1c00', 'center', 'bold');
     } else { seeOffer('hint'); adPill(b.x + b.w - 96, b.y - 10); }
   }
-  drawButton(B.restart, 'إعادة', iconRestart, false, state.stuck ? pulse : 0);
+  drawButton(B.restart, 'إعادة', iconRestart, false, state.stuck || state.out ? pulse : 0);
 }
 
 // ---- Scenes ----------------------------------------------------------------------------
@@ -1379,7 +1494,7 @@ const scenes = {
       if (state.anim) { state.anim.t += dt; if (state.anim.t >= tune.pour_time) state.anim = null; }
       if (state.hint && state.t - state.hint.t > tune.hint_time) state.hint = null;
       if (state.phase === 'won') { if (state.t >= state.winAt && !state.anim) finishLevel(); return; }
-      if (!state.stuck) { state.time += dt; state.idle += dt; } // S1: the play log's time (not shown in play); idle: time since the last pour
+      if (!state.stuck && !state.out) { state.time += dt; state.idle += dt; } // S1: the play log's time (not shown in play); idle: time since the last pour
       if (pressed('KeyE')) askExtraFlask();
       const n = state.st.length, lay = state.lay;
       if (pressed('ArrowRight')) { state.kbd = true; state.cursor = (state.cursor + 1) % n; }
@@ -1398,11 +1513,12 @@ const scenes = {
     pointer(ev) {
       if (handleMute(ev)) return;
       if (state.phase === 'deal') return;
-      const btns = state.stuck ? [...(stuckOffer() ? ['sExtra'] : []), 'menu', 'sUndo', 'sRestart', 'undo', 'restart'] : ['menu', 'undo', 'hint', 'restart'];
+      const btns = state.out ? ['menu', 'sUndo', 'sRestart', 'undo', 'restart']
+        : state.stuck ? [...(stuckOffer() ? ['sExtra'] : []), 'menu', 'sUndo', 'sRestart', 'undo', 'restart'] : ['menu', 'undo', 'hint', 'restart'];
       if (ev.type === 'down') {
         state.kbd = false;
         const k = buttonAt(ev, btns); if (k) { state.btnDown = B[k]; return; }
-        if (state.stuck || state.phase !== 'play') return;
+        if (state.stuck || state.out || state.phase !== 'play') return;
         const f = flaskAt(ev);
         if (f >= 0) { state.cursor = f; tapFlask(f); }
         else if (state.sel >= 0) { state.sel = -1; sfx.drop(); }
@@ -1427,7 +1543,7 @@ const scenes = {
       drawGuide();
       drawBanner();
       drawControls();
-      if (state.stuck) drawStuck();
+      if (state.out) drawOut(); else if (state.stuck) drawStuck();
     },
   },
   results: {
@@ -1462,7 +1578,7 @@ const scenes = {
         const on = k < state.starsShown, since = age - (0.35 + k * 0.32);
         drawStar(W / 2 + (1 - k) * 118, y + 196, 50 * (on ? 1 + 0.35 * Math.max(0, 1 - since / 0.25) : 1), on);
       }
-      text(`السكبات ${state.moves} · الهدف ${state.par}`, W / 2, y + 300, 34, '#f6e3bd', 'center', 'bold');
+      text(state.limit ? `السكبات ${state.moves} من ${state.limit} · الهدف ${state.par}` : `السكبات ${state.moves} · الهدف ${state.par}`, W / 2, y + 300, 34, '#f6e3bd', 'center', 'bold');
       if (state.daily) text(`سلسلة الأيام: ${state.streak}${state.best ? ` · أفضل اليوم: ${state.best.moves} سكبة` : ''}`, W / 2, y + 352, 28, '#ffe2a6', 'center', 'bold');
       else if (state.best) text(`أفضل نتيجة: ${state.best.moves} سكبة`, W / 2, y + 352, 28, '#e9d3a8');
       const why = state.hintUsed ? 'التلميح يحجب النجمة الثالثة' // T2: the gentler rule, said in numbers
