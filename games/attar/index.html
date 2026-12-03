@@ -1365,7 +1365,7 @@ function drawOut() {
   ctx.fillStyle = '#3a2412'; rr(70, top, W - 140, h, 28); ctx.fill(); ctx.strokeStyle = '#d6a44c'; ctx.lineWidth = 3; ctx.stroke();
   text('فسد العطر', W / 2, top + 62, 48, '#ffe2c4', 'center', 'bold');
   const second = !offer ? `التراجع يعيده: جرّب ${poursWord(state.limit)} أو أقل`
-    : state.moreBack ? 'ولا حل من هنا: المسك يعيدك إلى طريق ممكن' : 'قطرة مسك تثبّته، والتراجع والإعادة مجانا';
+    : state.moreBack ? `لا حل من هنا: المسك يعيدك ${stepsWord(state.moreBack)}` : 'قطرة مسك تثبّته، والتراجع والإعادة مجانا'; // the steps back, said before the ad
   ['كثر السكب فطار عبيره', second]
     .forEach((ln, k) => text(ln, W / 2, top + 128 + (k - 0.5) * 34, 27, '#e9d3a8', 'center', 'bold'));
   if (offer) {
