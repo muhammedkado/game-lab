@@ -99,12 +99,14 @@ window.Ads = (() => {
     const ext = window.GAME_ADS; // a provider injected from outside (the Android app) wins over everything here
     let p;
     try {
-      p = ext ? (kind === 'rewarded' ? ext.rewarded(placement) : Promise.resolve(ext.interstitial(placement)).then(() => true))
+      p = ext ? (kind === 'rewarded' ? ext.rewarded(placement) : Promise.resolve(ext.interstitial(placement)).then(r => (r === null ? null : true))) // null: no ad was ready, nothing shown
         : live() ? (kind === 'rewarded' ? realRewarded(placement) : realInterstitial(placement).then(() => true))
         : card(kind, placement, rewardText, tune('ads_test_seconds'), tune('ads_test_skip'));
     } catch (e) { p = Promise.resolve(false); }
     return Promise.resolve(p).catch(() => false).then(watched => {
-      busy = false; lastAdAt = now(); winsSinceAd = 0; // any ad, a chosen one too, restarts the wait before the next forced one
+      busy = false;
+      if (watched === null) return null; // nothing was shown: the wait for the next forced ad goes on, and it is not counted
+      lastAdAt = now(); winsSinceAd = 0; // any ad, a chosen one too, restarts the wait before the next forced one
       count(placement, watched ? 'completed' : 'closed');
       return !!watched;
     });
@@ -125,6 +127,6 @@ window.Ads = (() => {
       return !!tune('ads_on') && !busy && !newSouk && level >= tune('ads_first_level') && winsSinceAd >= tune('ads_every_wins')
         && now() - lastAdAt >= tune('ads_gap') && shownThisSession < tune('ads_session_cap');
     },
-    interstitial(placement) { shownThisSession++; return run('interstitial', placement, '').then(() => {}); },
+    interstitial(placement) { return run('interstitial', placement, '').then(w => { if (w !== null) shownThisSession++; }); },
   };
 })();

@@ -405,7 +405,7 @@ const PAGES = Math.max(1, Math.min(SOUKS.length, Math.ceil(LEVELS / PER)));
 const soukOf = lv => Math.max(0, Math.min(PAGES - 1, Math.floor((lv - 1) / PER)));
 function dateKey(d = new Date()) { return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
 function dayBefore(k) { const d = new Date(Math.floor(k / 10000), Math.floor(k / 100) % 100 - 1, k % 100); d.setDate(d.getDate() - 1); return dateKey(d); }
-const wallOf = lv => lv === 0 ? dateKey() % PAGES : soukOf(lv); // the daily flask visits a different souk each day
+const wallOf = lv => lv === 0 ? ((state && state.day) || dateKey()) % PAGES : soukOf(lv); // the daily flask visits a different souk each day
 /** What makes a level its kind, for the line under its name and for the first-time notes. */
 function kindsOf(d) {
   const out = [];
@@ -542,8 +542,8 @@ const playLog = {
   write(L) { this.mem = L; try { localStorage.setItem(LOG_KEY, JSON.stringify(L)); } catch (_) {} },
   /** Changes the current level's row with fn(row) and saves it. */
   row(fn) {
-    const L = this.read(), key = state.daily ? 'D' + dateKey() : 'L' + state.level;
-    const r = L.rows[key] || (L.rows[key] = { lvl: state.daily ? 0 : state.level, d: state.daily ? dateKey() : 0, a: 0, w: 0, bm: null, bt: null, h: 0, e: 0, s: 0, f: 0 });
+    const L = this.read(), key = state.daily ? 'D' + state.day : 'L' + state.level;
+    const r = L.rows[key] || (L.rows[key] = { lvl: state.daily ? 0 : state.level, d: state.daily ? state.day : 0, a: 0, w: 0, bm: null, bt: null, h: 0, e: 0, s: 0, f: 0 });
     r.hard = state.hard; r.par = state.par;
     fn(r); r.q = ++L.seq; this.write(L);
   },
@@ -556,11 +556,11 @@ function unlocked() {
 }
 function starsIn(from, to) { const best = store.get('best', {}); let n = 0; for (let lv = from; lv <= to; lv++) if (best[lv]) n += best[lv].stars; return n; }
 function startLevel(lv) {
-  state.level = lv; state.daily = lv === 0; state.phase = 'deal'; state.anim = null; state.sel = -1; state.hint = null; state.msg = null; state.lay = null;
+  state.level = lv; state.daily = lv === 0; state.day = lv === 0 ? dateKey() : 0; /* the daily flask keeps the date it was dealt on */ state.phase = 'deal'; state.anim = null; state.sel = -1; state.hint = null; state.msg = null; state.lay = null;
   SMALL = -1; LOCK = -1; LOCK_NEED = 0;
   events.push({ type: 'deal', level: lv });
   if (lv === 0) { // T3: the same daily flask for everyone today
-    seed = (Math.imul(dateKey(), 2654435761) | 0) || 1;
+    seed = (Math.imul(state.day, 2654435761) | 0) || 1;
     state.dealer = { tries: 0 };
     return;
   }
@@ -816,12 +816,13 @@ function hintPath() {
 function showHint() {
   if (state.phase !== 'play') return false;
   const r = hintPath();
-  if (r.unsure || r.short) {
-    state.msg = r.short ? 'من هنا سيفسد العطر قبل أن تكتمل القوارير: تراجع' : 'لم أجد طريقا قبل أن يفسد العطر: تراجع خطوة وجرّب';
+  if (r.unsure || r.short || (!r.found && !r.exhausted)) { // a search that ran out of nodes proves nothing: never say "no answer" then
+    state.msg = r.short ? 'من هنا سيفسد العطر قبل أن تكتمل القوارير: تراجع' : state.limit ? 'لم أجد طريقا قبل أن يفسد العطر: تراجع خطوة وجرّب' : 'لم أجد طريقا من هنا هذه المرة: تراجع خطوة وجرّب';
     sfx.nope(); state.idle = 0; return false;
   }
-  state.hintUsed = true; state.idle = 0; playLog.row(q => { q.h++; });
+  state.idle = 0; playLog.row(q => { q.h++; });
   if (r.found && r.path.length) {
+    state.hintUsed = true; // only a hint that showed a pour costs the third star
     state.hint = { i: r.path[0][0], j: r.path[0][1], t: state.t }; sfx.hint();
     state.cursor = state.sel === r.path[0][0] ? r.path[0][1] : r.path[0][0];
     events.push({ type: 'hint', i: r.path[0][0], j: r.path[0][1] });
@@ -838,12 +839,12 @@ function finishLevel() {
   state.stars = stars; state.soukDone = false;
   const secs = Math.floor(state.time);
   if (state.daily) { // T3: the daily's best and the streak
-    const key = 'daily:' + dateKey(), old = store.get(key, null);
+    const key = 'daily:' + state.day, old = store.get(key, null); // the day it was dealt, even when won after midnight
     const better = !old || stars > old.stars || (stars === old.stars && state.moves < old.moves);
     if (better) store.set(key, { stars, moves: state.moves });
     state.best = better ? { stars, moves: state.moves } : old;
-    const sk = store.get('streak', { last: 0, n: 0, best: 0 }), t = dateKey();
-    if (sk.last !== t) { sk.n = sk.last === dayBefore(t) ? sk.n + 1 : 1; sk.last = t; sk.best = Math.max(sk.best || 0, sk.n); store.set('streak', sk); }
+    const sk = store.get('streak', { last: 0, n: 0, best: 0 }), t = state.day;
+    if (sk.last < t) { sk.n = sk.last === dayBefore(t) ? sk.n + 1 : 1; sk.last = t; sk.best = Math.max(sk.best || 0, sk.n); store.set('streak', sk); }
     state.streak = sk.n; state.allDone = false;
   } else {
     const bests = store.get('best', {}), old = bests[state.level];
