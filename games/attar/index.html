@@ -200,6 +200,7 @@ const sfx = {
     noise(len, 1900, 2500, 0.035, t0, 1.2);
     for (let k = 0; k < 3 + n * 2; k++) tone(250 + 160 * a + ((k * 73) % 110) + k * 16, 0.07, 'sine', 0.075, t0 + 0.02 + k * 0.045, 80);
   },
+  chain(n, delay) { const f = 523 * Math.pow(2, Math.min(n - 1, 6) * 4 / 12); tone(f, 0.16, 'triangle', 0.13, delay); tone(f * 1.5, 0.22, 'sine', 0.07, delay + 0.07); },
   seal(delay) { tone(1047, 0.35, 'triangle', 0.14, delay); tone(1568, 0.45, 'sine', 0.09, delay + 0.06); tone(2093, 0.5, 'sine', 0.05, delay + 0.12); },
   nope() { tone(150, 0.12, 'square', 0.07); },
   hint() { tone(880, 0.1, 'triangle', 0.13); tone(1175, 0.16, 'triangle', 0.1, 0.07); },
@@ -526,7 +527,7 @@ function reset() {
     t: 0, level: 1, phase: 'deal', dealer: null, st: [], hidden: [], start: null, par: 0, cap: 4, moves: 0,
     undo: [], sel: -1, anim: null, sealedAt: [], hint: null, hintUsed: false, stuck: false, dead: false,
     cursor: 0, kbd: false, lay: null, plan: null, msg: null, winAt: 0, celebrateAt: 0, stars: 0, best: null, btnDown: null,
-    shake: [], score: 0, gained: '', allDone: false,
+    shake: [], chain: { j: -1, n: 0 }, chainBest: 0, floats: [], score: 0, gained: '', allDone: false,
     daily: false, time: 0, hard: false, extraUsed: false, extraOk: null, streak: 0,
     veil: 0, lock: null, lockAt: -1, seen: [], bursts: [], sparks: [], idle: 0, soukDone: false,
     resAt: 0, starsShown: 0, s3: 0, s2: 0, press: null, log: null,
@@ -616,7 +617,7 @@ function restartLevel(fresh) {
   state.sealedAt = state.st.map(f => isSealed(f, state.cap) ? 0 : -1);
   state.lockAt = LOCK >= 0 && !isLocked(state.st, state.cap) ? 0 : -1;
   state.phase = 'play'; state.stuck = false; state.dead = false; state.out = false; state.short = false; state.plan = null; state.winAt = 0; state.celebrateAt = 0;
-  state.bursts = []; state.sparks = []; state.idle = 0;
+  state.bursts = []; state.sparks = []; state.idle = 0; state.chain = { j: -1, n: 0 }; state.chainBest = 0; state.floats = [];
   state.hintsLeft = tune.ads_free_hints; state.offerSeen = {}; // A1: with ads on, an attempt starts with its free hints
   if (!fresh) { sfx.ui(); state.msg = null; }
   updatePlan();
@@ -659,6 +660,14 @@ function pour(i, j) {
   state.moves++; state.sel = -1; state.hint = null; state.idle = 0;
   const side = Math.sign(state.lay.pos[j].x - state.lay.pos[i].x) || 1;
   state.anim = { i, j, c, n, t: 0, side };
+  // Chain pours: pours one after another into the same flask build ×2, ×3… (a planner's reward; the stars do not change)
+  state.chain = state.chain.j === j ? { j, n: state.chain.n + 1 } : { j, n: 1 };
+  if (state.chain.n >= 2) {
+    const at = tune.pour_time * 0.55, m = state.chain.n;
+    state.chainBest = Math.max(state.chainBest, m);
+    state.floats.push({ k: j, txt: '×' + m, t: state.t + at, big: false });
+    sfx.chain(m, at); events.push({ type: 'chain', j, n: m });
+  }
   const room = j === SMALL ? smallCap(cap) : cap;
   sfx.pour(n, st[j].length / room, (st[j].length + n) / room); events.push({ type: 'pour', i, j, n });
   afterChange(true);
@@ -670,6 +679,7 @@ function afterChange(poured) {
     const s = isSealed(f, cap);
     if (s && state.sealedAt[k] < 0) {
       state.sealedAt[k] = state.t + delay; sfx.seal(delay); events.push({ type: 'seal', f: k });
+      if (poured && state.chain.j === k && state.chain.n >= 2) state.floats.push({ k, txt: `سكب متصل ×${state.chain.n}`, t: state.t + delay + tune.stopper_time, big: true }); // a chain that ends in a seal
       if (poured) state.bursts.push({ f: k, t: state.t + delay + tune.stopper_time * 0.8 }); // sparks when the stopper lands
     }
     if (!s) state.sealedAt[k] = -1;
@@ -790,6 +800,7 @@ function undo() {
 function popUndo() {
   const u = state.undo.pop(); if (!u) return false;
   finishAnim(); state.st = u.st; state.moves = u.moves; state.sel = -1; state.hint = null; state.idle = 0;
+  state.chain = { j: -1, n: 0 }; state.floats = []; // an undo ends the chain
   state.hidden = u.hidden.map((a, i) => a.map((h, k) => h && !(state.seen[i] && state.seen[i][k]))); // R1: what was seen stays seen
   state.bursts = [];
   return true;
@@ -1376,7 +1387,25 @@ function drawShop(sparks = true) {
     }
   }
   if (sparks) drawSparks();
+  drawFloats();
   drawPetals();
+}
+/** Chain pours: the ×n rises from the flask's neck and fades (a sealed chain says so, bigger). */
+function drawFloats() {
+  if (!state.floats || !state.floats.length || !state.lay) return;
+  state.floats = state.floats.filter(f => state.t - f.t < 1.2);
+  for (const f of state.floats) {
+    const age = state.t - f.t; if (age < 0) continue;
+    const P = state.lay.pos[f.k]; if (!P) continue;
+    const u = age / 1.2, y = P.y - 30 - 70 * (1 - Math.pow(1 - u, 2)), size = f.big ? 40 : 46;
+    const pop = age < 0.12 ? 0.6 + 3.3 * age : 1;
+    ctx.save(); ctx.globalAlpha = u < 0.7 ? 1 : 1 - (u - 0.7) / 0.3;
+    ctx.translate(Math.max(150, Math.min(W - 150, P.x)), y); ctx.scale(pop, pop);
+    setFont(size, 'bold'); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = 'rtl';
+    ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(40,20,6,0.85)'; ctx.strokeText(f.txt, 0, 0);
+    ctx.fillStyle = f.big ? '#ffd27a' : '#fff1c4'; ctx.fillText(f.txt, 0, 0);
+    ctx.restore();
+  }
 }
 /** The win beat: petals in the level's own scents fall from the lamp for about 2.5 s (drawn under the results sheet). */
 function drawPetals() {
@@ -1810,7 +1839,7 @@ const scenes = {
       }
       text(state.limit ? `السكبات ${state.moves} من ${state.limit} · الهدف ${state.par}` : `السكبات ${state.moves} · الهدف ${state.par}`, W / 2, y + 198, 30, '#f6e3bd', 'center', 'bold');
       if (state.daily) text(`سلسلة الأيام: ${state.streak}${state.best ? ` · أفضل اليوم: ${countWord(state.best.moves)}` : ''}`, W / 2, y + 238, 28, '#ffe2a6', 'center', 'bold');
-      else if (state.best) text(`أفضل نتيجة: ${countWord(state.best.moves)}`, W / 2, y + 238, 28, '#e9d3a8');
+      else if (state.best) text(`أفضل نتيجة: ${countWord(state.best.moves)}${state.chainBest >= 2 ? ` · أطول سكب متصل ×${state.chainBest}` : ''}`, W / 2, y + 238, 28, '#e9d3a8');
       const why = state.hintUsed ? 'التلميح يحجب النجمة الثالثة' // T2: the gentler rule, said in numbers
         : state.stars >= 3 ? '' : `ثلاث نجوم بزيادة ${poursWord(state.s3)} أو أقل على الهدف، ونجمتان بزيادة ${poursWord(state.s2)}`;
       if (why) wrap(why, 26, w - 60, '').slice(0, 2).forEach((ln, k) => text(ln, W / 2, y + 276 + k * 30, 25, '#e9d3a8'));
