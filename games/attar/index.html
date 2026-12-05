@@ -17,6 +17,7 @@
 </style>
 </head>
 <body>
+<canvas id="bands" aria-hidden="true" style="position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:-1;pointer-events:none"></canvas>
 <canvas id="game"></canvas>
 <script>if (document.fonts) [400, 700, 800].forEach(w => document.fonts.load(w + ' 32px Almarai', '\u0627\u0628\u062c\u062f abc').catch(() => {}));</script>
 <script src="config.js?v=3cbdae19"></script>
@@ -76,11 +77,12 @@ function fit() { // fills the window at any size and pixel ratio
   ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = true;
   bgCache = {}; dropSprites(); if (glowCache) glowCache.cv.width = glowCache.cv.height = 0; glowCache = null;
   for (const y in shelfCache) shelfCache[y].cv.width = shelfCache[y].cv.height = 0; shelfCache = {};
+  bandKey = -1; // the bands are painted again with the next wall
 }
 let bgCache = {}; // one painted wall per souk
 // P1 (performance, 2026-12-05): a flask at rest is drawn once into its own small canvas and copied each frame,
 // pixel for pixel; only what moves is drawn live. The lamp's glow is drawn once and copied with its flicker.
-let sprites = [], spriteLay = null, glowCache = null, shelfCache = {};
+let sprites = [], spriteLay = null, glowCache = null, shelfCache = {}, bandKey = -1; // bandKey: the souk painted around the frame
 // P1: a phone that cannot keep up gets fewer pixels: after about 2 s of play under about 38 frames a second, the
 // canvas drops to 80% of its pixel ratio (never under 1.5, at most three times a visit). A step that does not make
 // the frames clearly faster (a screen held at 30 by a battery saver) is taken back, and no more are tried.
@@ -217,19 +219,19 @@ const store = { // read once, then kept in memory: the title draws from it every
 muted = store.get('muted', false);
 
 // ---- Look: the twelve scents (nine from the start; one more arrives in the third, fourth and fifth souk) ----
-const SCENT = [
-  { c: '#c8325a', hi: '#f4869f', n: 'ورد', em: 'rose', dark: false },
-  { c: '#e8891c', hi: '#ffc574', n: 'عنبر', em: 'drop', dark: false },
+const SCENT = [ // palette checked for colour blindness (protan, deutan, tritan): min ΔE 14; the emblem is the second cue
+  { c: '#b81d4a', hi: '#dc8ea4', n: 'ورد', em: 'rose', dark: false },
+  { c: '#e07a10', hi: '#f0bc88', n: 'عنبر', em: 'drop', dark: true },
   { c: '#6e3d20', hi: '#b07244', n: 'عود', em: 'wood', dark: false },
   { c: '#efe2bf', hi: '#ffffff', n: 'ياسمين', em: 'jasmine', dark: true },
-  { c: '#f5c41e', hi: '#fff2a0', n: 'زعفران', em: 'threads', dark: true },
-  { c: '#1f9d5b', hi: '#78e3a6', n: 'زمرد', em: 'leaf', dark: false },
-  { c: '#34419f', hi: '#8190f0', n: 'نيلة', em: 'crescent', dark: false },
-  { c: '#8a4fb4', hi: '#c99aee', n: 'مسك', em: 'pod', dark: false },
-  { c: '#ff8768', hi: '#ffc6b4', n: 'مرجان', em: 'coral', dark: true },
-  { c: '#2cc3d6', hi: '#b9f4fb', n: 'كافور', em: 'crystal', dark: true },
-  { c: '#96c62b', hi: '#def58f', n: 'ريحان', em: 'sprig', dark: true },
-  { c: '#9aa7b8', hi: '#e6ecf3', n: 'بخور', em: 'smoke', dark: true },
+  { c: '#ffd23f', hi: '#ffe89f', n: 'زعفران', em: 'threads', dark: true },
+  { c: '#138a6e', hi: '#89c4b6', n: 'زمرد', em: 'leaf', dark: true },
+  { c: '#2f3f9e', hi: '#979fce', n: 'نيلة', em: 'crescent', dark: false },
+  { c: '#9b59c8', hi: '#cdace4', n: 'مسك', em: 'pod', dark: false },
+  { c: '#ff9e8a', hi: '#ffcec4', n: 'مرجان', em: 'coral', dark: true },
+  { c: '#1fb6e0', hi: '#8fdaf0', n: 'كافور', em: 'crystal', dark: true },
+  { c: '#7fbf3a', hi: '#bfdf9c', n: 'ريحان', em: 'sprig', dark: true },
+  { c: '#7d8aa3', hi: '#bec4d1', n: 'بخور', em: 'smoke', dark: true },
 ];
 const BASE_SCENTS = 9; // the daily flask keeps to the first nine
 const CH = 'abcdefghijkl';
@@ -974,22 +976,34 @@ function drawFlask(g, x, y, angle, layers, o = {}) {
   for (const L of layers) {
     if (L.amt <= 0.001) continue;
     const y0 = yLow - (cum / g.cap) * span, y1 = yLow - ((cum + L.amt) / g.cap) * span;
-    if (L.hidden) {
-      ctx.fillStyle = '#2a2232'; ctx.fillRect(-300, y1, 600, y0 - y1 + 0.6);
-      ctx.fillStyle = 'rgba(215,200,235,0.32)'; ctx.fillRect(-300, y1, 600, 2);
-      ctx.strokeStyle = 'rgba(190,175,215,0.28)'; ctx.lineWidth = 3;
-      for (let k = 0; k < 3; k++) {
-        const yy = y1 + (y0 - y1) * (0.25 + k * 0.25), ph = (o.t || 0) * 1.4 + k * 1.7 + x * 0.02;
-        ctx.beginPath(); ctx.moveTo(-60, yy);
-        ctx.bezierCurveTo(-25, yy - 9 * Math.sin(ph), 10, yy + 9 * Math.cos(ph), 60, yy - 4 * Math.sin(ph * 1.3)); ctx.stroke();
+    if (L.hidden) { // dark veil: navy waves; light mist: frosted glass. Each hidden layer is countable (divider + ؟)
+      const mist = state.veil === 1, hh = y0 - y1;
+      ctx.fillStyle = mist ? 'rgba(140,129,114,0.92)' : '#1a1d33'; ctx.fillRect(-300, y1, 600, hh + 0.6);
+      if (mist) {
+        ctx.fillStyle = 'rgba(255,250,240,0.10)';
+        for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(-g.w * 0.3 + k * g.w * 0.2, y1 + hh * (0.3 + 0.4 * ((k * 7) % 3) / 2), hh * 0.16, 0, Math.PI * 2); ctx.fill(); }
+      } else {
+        ctx.strokeStyle = 'rgba(190,175,215,0.22)'; ctx.lineWidth = 3;
+        for (let k = 0; k < 2; k++) {
+          const yy = y1 + hh * (0.3 + k * 0.4), ph = (o.t || 0) * 1.4 + k * 1.7 + x * 0.02;
+          ctx.beginPath(); ctx.moveTo(-60, yy);
+          ctx.bezierCurveTo(-25, yy - 7 * Math.sin(ph), 10, yy + 7 * Math.cos(ph), 60, yy - 3 * Math.sin(ph * 1.3)); ctx.stroke();
+        }
       }
+      ctx.fillStyle = 'rgba(255,235,200,0.18)'; ctx.fillRect(-300, y0 - 1, 600, 2); // the divider under this layer
+      if (Math.abs(angle) < 0.01 && L.amt > 0.6) {
+        setFont(Math.min(26, hh * 0.6), 'bold'); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = mist ? 'rgba(40,24,10,0.45)' : 'rgba(255,240,215,0.38)'; ctx.fillText('؟', 0, (y0 + y1) / 2 + 1);
+      }
+      const nx = layers[layers.indexOf(L) + 1];
+      if (!nx || !nx.hidden) { ctx.fillStyle = 'rgba(232,201,138,0.6)'; ctx.fillRect(-300, y1 - 1, 600, 2); } // where the veil meets the colour
       topC = -2;
     } else {
       const sc = SCENT[L.c];
       const lg = ctx.createLinearGradient(0, y1, 0, y0); lg.addColorStop(0, sc.hi); lg.addColorStop(0.18, sc.c); lg.addColorStop(1, sc.c);
       ctx.fillStyle = lg; ctx.fillRect(-300, y1, 600, y0 - y1 + 0.6);
       if (Math.abs(angle) < 0.01 && L.amt > 0.6 && o.emblems !== false) {
-        drawEmblem(sc.em, 0, (y0 + y1) / 2, Math.min(g.layerH * 0.48, g.w * 0.4), sc.dark ? 'rgba(70,40,10,0.34)' : 'rgba(255,245,230,0.3)');
+        drawEmblem(sc.em, 0, (y0 + y1) / 2, Math.min(g.layerH * 0.62, g.w * 0.5), sc.dark ? 'rgba(42,22,8,0.70)' : 'rgba(255,248,236,0.85)');
       }
       topC = L.c;
     }
@@ -1030,7 +1044,7 @@ function drawFlask(g, x, y, angle, layers, o = {}) {
   ctx.moveTo(nw + g.w * 0.02, g.neckH + 6); ctx.quadraticCurveTo(g.w * 0.3, g.neckH + g.shH, g.w * 0.36, g.neckH + g.shH + 6); ctx.stroke();
   if (o.stopper !== undefined && o.stopper >= 0) {
     const k = Math.min(1, o.stopper / tune.stopper_time), e = k < 1 ? 1 - Math.pow(1 - k, 3) : 1;
-    const bounce = k < 1 ? 0 : 0;
+    const bt = o.stopper - tune.stopper_time, bounce = bt > 0 && bt < 0.22 ? -6 * Math.sin(Math.PI * bt / 0.22) : 0; // one small bounce
     ctx.save(); ctx.translate(0, -(1 - e) * 130 + bounce); drawStopper(nw, g.neckW * 0.95); ctx.restore();
   }
   if (o.wax) { // R3: sealed off with wax: dimmed until it opens
@@ -1187,6 +1201,29 @@ function drawWall(n = 0) { // the souk's wall: painted panels with grain and a c
     bgCache[key] = off;
   }
   ctx.drawImage(bgCache[key], 0, 0, W, H);
+  if (bandKey !== key) paintBands(key);
+}
+// The space around the 720×1280 frame (bands on tall phones, sides on desktop) continues the souk's wall instead of
+// staying black: a second canvas behind the game, painted only when the souk or the window changes.
+function paintBands(key = bandKey) {
+  const bc = document.getElementById('bands'), off = bgCache[key];
+  if (!bc || !off) return;
+  bandKey = key;
+  const vw = innerWidth, vh = innerHeight, rect = canvas.getBoundingClientRect();
+  bc.width = Math.ceil(vw); bc.height = Math.ceil(vh);
+  const b = bc.getContext('2d'), ow = off.width, oh = off.height;
+  for (let k = -2; k <= 2; k++) { // the wall, repeated sideways; its top and bottom rows stretched into the bands
+    const x = rect.left + k * rect.width;
+    if (x > vw || x + rect.width < 0) continue;
+    b.drawImage(off, x, rect.top, rect.width, rect.height);
+    if (rect.top > 0) b.drawImage(off, 0, 0, ow, 2, x, 0, rect.width, rect.top + 1);
+    if (rect.bottom < vh) b.drawImage(off, 0, oh - 2, ow, 2, x, rect.bottom - 1, rect.width, vh - rect.bottom + 1);
+  }
+  b.fillStyle = 'rgba(8,4,2,0.55)'; // the sides (desktop, tablet) step back
+  if (rect.left > 0) { b.fillRect(0, 0, rect.left, vh); b.fillRect(rect.right, 0, vw - rect.right, vh); }
+  const shade = (y0, y1, a0, a1) => { const g = b.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, `rgba(8,4,2,${a0})`); g.addColorStop(1, `rgba(8,4,2,${a1})`); b.fillStyle = g; b.fillRect(rect.left, y0, rect.width, y1 - y0); };
+  if (rect.top > 2) shade(0, rect.top, 0.35, 0); // a soft fade into the frame, no hard seam
+  if (rect.bottom < vh - 2) shade(rect.bottom, vh, 0, 0.45);
 }
 /** P1: a shelf is painted once per height into a small canvas on the screen's pixel grid, then copied. */
 function drawShelf(y) {
@@ -1285,13 +1322,24 @@ function drawShop(sparks = true) {
     let glow = null;
     if (state.hint && (k === state.hint.i || k === state.hint.j)) glow = `rgba(255,210,90,${0.55 + 0.35 * Math.sin(state.t * 6)})`;
     if (state.sel === k) glow = 'rgba(255,236,170,0.85)';
+    const lifted = state.sel >= 0 && state.sel !== k && !a && state.phase === 'play';
+    const legal = lifted && canPour(state.st, state.sel, k, state.cap);
+    if (legal && !glow) glow = 'rgba(232,192,106,0.55)'; // where the lifted flask can pour
     const sealT = state.sealedAt[k];
     const stopper = sealT >= 0 && state.t >= sealT ? state.t - sealT : -1;
     const wax = k === LOCK && state.lock ? { left: LOCK_NEED - sealedCount(state.st, state.cap), age: state.lockAt < 0 ? -1 : state.t - state.lockAt } : null;
     const layers = flaskLayers(k), o = { glow, stopper, t: state.t, small: P.small, wax };
     // P1: a flask at rest is copied from its picture; one that moves, glows, pours, takes a pour, or has wax is drawn live
-    if (!glow && !wax && !pose.ang && pose.x === P.x && pose.y === P.y && !(a && (a.i === k || a.j === k)) && (stopper < 0 || stopper >= tune.stopper_time)) drawFlaskSprite(k, geo(k), P, layers, o);
+    if (lifted && !legal) ctx.globalAlpha = 0.75; // the flasks it cannot pour into step back
+    if (!glow && !wax && !pose.ang && pose.x === P.x && pose.y === P.y && !(a && (a.i === k || a.j === k)) && (stopper < 0 || stopper >= tune.stopper_time + 0.45)) drawFlaskSprite(k, geo(k), P, layers, o);
     else drawFlask(geo(k), pose.x, pose.y, pose.ang, layers, o);
+    ctx.globalAlpha = 1;
+    const ringAge = stopper - tune.stopper_time * 0.8;
+    if (stopper >= 0 && ringAge >= 0 && ringAge < 0.35) { // the seal: a gold ring opens at the neck
+      const e = ringAge / 0.35;
+      ctx.strokeStyle = `rgba(255,210,122,${(1 - e) * 0.9})`; ctx.lineWidth = 3 + 3 * (1 - e);
+      ctx.beginPath(); ctx.arc(pose.x, pose.y - lay.g.neckW * 0.5, 8 + 62 * (1 - Math.pow(1 - e, 2)), 0, Math.PI * 2); ctx.stroke();
+    }
     if (stopper >= 0 && state.st[k].length) drawWisp(pose.x, pose.y - lay.g.neckW * 0.95, SCENT[ci(state.st[k][0])].hi, state.t + k, Math.min(1, stopper / 0.8));
     if (state.kbd && state.cursor === k && state.phase === 'play') {
       ctx.fillStyle = '#ffe08a'; const cy = lay.shelfY[P.row] + 50;
@@ -1304,7 +1352,7 @@ function drawShop(sparks = true) {
       const pose = flaskPose(a.i), T = lay.pos[a.j];
       const lipX = pose.x + Math.cos(pose.ang) * (a.side * lay.g.neckW * 0.5), lipY = pose.y + Math.sin(pose.ang) * (a.side * lay.g.neckW * 0.5);
       const surf = T.y + geo(a.j).totalH - 6 - state.st[a.j].length * lay.g.layerH + a.n * lay.g.layerH * (1 - p);
-      const sc = SCENT[a.c], wdt = 3 + 4 * Math.sin(Math.PI * Math.min(1, (u - 0.3) / 0.48));
+      const sc = SCENT[a.c], wdt = 4 + 6 * Math.sin(Math.PI * Math.min(1, (u - 0.3) / 0.48));
       ctx.strokeStyle = sc.c; ctx.lineWidth = wdt; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(lipX, lipY); ctx.quadraticCurveTo(lipX + a.side * 10, (lipY + T.y) / 2, T.x, surf); ctx.stroke();
       ctx.strokeStyle = hexA(sc.hi, 0.7); ctx.lineWidth = Math.max(1, wdt * 0.3);
@@ -1568,12 +1616,12 @@ const scenes = {
       drawButton(db, '', null);
       text('عطر اليوم', db.x + db.w / 2 + (sk.today ? 18 : 0), dy + 37, 32, '#fbeed2', 'center', 'bold');
       if (sk.today) iconCheck(db.x + 40, dy + 37, 40, '#8fe0a0');
-      text(sk.n ? `سلسلة الأيام: ${sk.n}` : 'ابدأ سلسلة أيام', db.x + db.w / 2, dy + 77, 24, '#e9c98a', 'center', 'bold');
+      text(sk.n ? `سلسلة الأيام: ${sk.n}` : 'ابدأ سلسلة أيام', db.x + db.w / 2, dy + 77, 28, '#e9c98a', 'center', 'bold');
       // the souk on this page: its name, its stars, and the arrows (Arabic pages turn leftwards)
       const first = page * PER + 1, last = Math.min(LEVELS, first + PER - 1), reached = lv >= first;
       text(`${sk0.city} · ${sk0.souk}`, W / 2, 786, 34, '#ffe2a6', 'center', 'bold');
       text(reached ? `السوق ${page + 1} من ${PAGES} · النجوم ${starsIn(first, last)} من ${(last - first + 1) * 3}` : `السوق ${page + 1} من ${PAGES} · يفتح بعد المستوى ${first - 1}`,
-        W / 2, 828, 24, '#e9d3a8', 'center', 'bold');
+        W / 2, 828, 28, '#e9d3a8', 'center', 'bold');
       drawButton(B.pgNext, '', (x, y, s, c) => iconChevron(x, y, s, c, -1), false, 0, page < PAGES - 1);
       drawButton(B.pgPrev, '', (x, y, s, c) => iconChevron(x, y, s, c, 1), false, 0, page > 0);
       const bests = store.get('best', {});
@@ -1599,7 +1647,7 @@ const scenes = {
       text(TOUCH ? CONTROLS[0] : CONTROLS[1], W / 2, 1256, 25, '#e9d3a8');
       drawButton(B.mute, '', (x, y, s, c) => iconSpeaker(x, y, s, c, muted));
       drawButton(B.stats, '', iconChart);
-      text('إحصائياتي', B.stats.x + B.stats.w / 2, B.stats.y + B.stats.h + 22, 24, '#e9d3a8', 'center', 'bold');
+      text('إحصائياتي', B.stats.x + B.stats.w / 2, B.stats.y + B.stats.h + 22, 28, '#e9d3a8', 'center', 'bold');
       const http = location.protocol.startsWith('http');
       if (http) drawButton(B.home, '', iconHouse);
       drawStar(http ? 134 : 44, 56, 17, true); // every star earned, of every star there is
@@ -1612,13 +1660,12 @@ const scenes = {
       if (pressed('Escape') || pressed('Enter') || pressed('Space') || pressed('Backspace') || pressed('KeyS')) scene = 'title';
     },
     pointer(ev) {
-      if (handleMute(ev)) return;
       if (ev.type === 'down') { state.btnDown = B[buttonAt(ev, ['back'])] || null; return; }
       if (ev.type !== 'up') return;
       const k = buttonAt(ev, ['back']); state.btnDown = null;
       if (k === 'back') { sfx.ui(); scene = 'title'; }
     },
-    draw() { drawStats(); drawButton(B.back, 'رجوع', null, true); drawButton(B.mute, '', (x, y, s, c) => iconSpeaker(x, y, s, c, muted)); },
+    draw() { drawStats(); drawButton(B.back, 'رجوع', null, true); }, // no sound button here: it sat on the panel's corner
   },
   play: {
     update(dt) {
@@ -1718,8 +1765,8 @@ const scenes = {
       if (state.daily) text(`سلسلة الأيام: ${state.streak}${state.best ? ` · أفضل اليوم: ${state.best.moves} سكبة` : ''}`, W / 2, y + 352, 28, '#ffe2a6', 'center', 'bold');
       else if (state.best) text(`أفضل نتيجة: ${state.best.moves} سكبة`, W / 2, y + 352, 28, '#e9d3a8');
       const why = state.hintUsed ? 'التلميح يحجب النجمة الثالثة' // T2: the gentler rule, said in numbers
-        : `ثلاث نجوم بزيادة ${state.s3} سكبات أو أقل على الهدف، ونجمتان بزيادة ${state.s2}`;
-      wrap(why, 26, w - 60, '').slice(0, 2).forEach((ln, k) => text(ln, W / 2, y + 404 + k * 32, 26, '#e9d3a8'));
+        : state.stars >= 3 ? '' : `ثلاث نجوم بزيادة ${poursWord(state.s3)} أو أقل على الهدف، ونجمتان بزيادة ${poursWord(state.s2)}`;
+      if (why) wrap(why, 26, w - 60, '').slice(0, 2).forEach((ln, k) => text(ln, W / 2, y + 404 + k * 32, 26, '#e9d3a8'));
       drawButton(B.next, !more ? 'القائمة' : state.soukDone ? `إلى ${SOUKS[soukOf(state.level + 1)].city}` : 'المستوى التالي', null, true);
       drawButton(B.again, 'أعد المستوى', null);
       drawSparks();
@@ -1734,20 +1781,20 @@ function drawStats() {
   const x = 30, y = 112, w = W - 60, h = 1040, ink = '#f6e3bd', soft = '#d8b97e';
   ctx.fillStyle = 'rgba(0,0,0,0.45)'; rr(x + 4, y + 10, w, h, 26); ctx.fill();
   ctx.fillStyle = '#3a2412'; rr(x, y, w, h, 26); ctx.fill(); ctx.strokeStyle = '#d6a44c'; ctx.lineWidth = 3; ctx.stroke();
-  text('محفوظة على هذا الجهاز فقط، بلا إنترنت', W / 2, y + 40, 24, soft, 'center', 'bold');
+  text('محفوظة على هذا الجهاز فقط، بلا إنترنت', W / 2, y + 40, 28, soft, 'center', 'bold');
   const L = playLog.read(), rows = Object.values(L.rows), won = rows.filter(r => r.w > 0);
   const sum = k => rows.reduce((t, r) => t + (r[k] || 0), 0);
   [['نجوم', starsIn(1, LEVELS)], ['مكتملة', won.length], ['محاولات', sum('a')], ['تلميحات', sum('h')]].forEach(([lab, n], k) => {
     const tx = x + w - 15 - (k + 1) * 150 - k * 10, ty = y + 76;
     ctx.fillStyle = '#4e3018'; rr(tx, ty, 150, 118, 16); ctx.fill(); ctx.strokeStyle = 'rgba(214,164,76,0.6)'; ctx.lineWidth = 2; ctx.stroke();
-    text(String(n), tx + 75, ty + 46, 44, '#ffe2a6', 'center', 'bold'); text(lab, tx + 75, ty + 94, 24, soft, 'center', 'bold');
+    text(String(n), tx + 75, ty + 46, 44, '#ffe2a6', 'center', 'bold'); text(lab, tx + 75, ty + 94, 28, soft, 'center', 'bold');
   });
   text(`الفوز من أول محاولة: ${won.filter(r => r.f === 1).length} من ${won.length} · قوارير صغيرة: ${sum('e')}`, W / 2, y + 236, 26, ink, 'center', 'bold');
   const sk = streakNow(), daysWon = rows.filter(r => r.d && r.w > 0).length;
   text(`عطر اليوم: سلسلة ${sk.n} · الأطول ${sk.best || 0} · أيام محلولة ${daysWon}`, W / 2, y + 280, 26, ink, 'center', 'bold');
   const R = x + w - 30, cols = [462, 372, 280, 184, 88];
   text('آخر المستويات التي لعبتها', R, y + 336, 28, '#ffe2a6', 'right', 'bold');
-  ['المستوى', 'محاولات', 'فوز', 'سكبات', 'وقت', 'تلميح'].forEach((nm, k) => k === 0 ? text(nm, R, y + 378, 24, soft, 'right', 'bold') : text(nm, cols[k - 1], y + 378, 24, soft, 'center', 'bold'));
+  ['المستوى', 'محاولات', 'فوز', 'سكبات', 'وقت', 'تلميح'].forEach((nm, k) => k === 0 ? text(nm, R, y + 378, 28, soft, 'right', 'bold') : text(nm, cols[k - 1], y + 378, 28, soft, 'center', 'bold'));
   ctx.strokeStyle = 'rgba(214,164,76,0.35)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x + 30, y + 400); ctx.lineTo(R, y + 400); ctx.stroke();
   const list = rows.filter(r => r.lvl).sort((a, b) => (b.q || 0) - (a.q || 0)).slice(0, 12).sort((a, b) => a.lvl - b.lvl); // the twelve played last
   const today = L.rows['D' + dateKey()]; if (today) list.push(today);
