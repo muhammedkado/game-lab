@@ -51,4 +51,7 @@ window.CONFIG = {
   // L2 (the owner, 2026-12-03): with ads on, "فسد العطر" offers a drop of musk for a watched ad. Undo and restart stay free.
   ads_more_pours: { value: 5, min: 3, max: 20, step: 1 },        // pours one drop adds (more when the solver proves these too few to finish)
   ads_more_max: { value: 3, min: 1, max: 20, step: 1 },          // drops in one attempt (offline the app gives the help with no ad, so keep a cap)
+  // P1 (2026-12-05, the owner: big levels stutter on phones): flasks at rest are copied from pictures drawn once.
+  veil_fps: { value: 12, min: 0, max: 60, step: 1 },             // a veiled flask's waves are redrawn this many times a second (0: live every frame)
+  auto_res: { value: 1, min: 0, max: 1, step: 1 },               // 1: a phone under ~38 frames a second in play gets fewer pixels (80% a step, 3 steps, never under 1.5)
 };

@@ -19,7 +19,7 @@
 <body>
 <canvas id="game"></canvas>
 <script>if (document.fonts) [400, 700, 800].forEach(w => document.fonts.load(w + ' 32px Almarai', '\u0627\u0628\u062c\u062f abc').catch(() => {}));</script>
-<script src="config.js?v=ed4f9ce0"></script>
+<script src="config.js?v=3cbdae19"></script>
 <script src="levels.js?v=19ce5262"></script>
 <script src="limits.js?v=ac7dd290"></script>
 <script src="ads.js?v=fc1e9435"></script>
@@ -33,7 +33,7 @@
 // ---- Built to be checked ----------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 // knobs added after the first release: a browser still holding an older config.js must not break
-const LATER = { veil_extra: 2, idle_nudge: 25, ads_on: 0, ads_free_hints: 2, ads_hint_pack: 3, ads_first_level: 5, ads_every_wins: 2, ads_gap: 150, ads_session_cap: 6, ads_test_seconds: 5, ads_test_skip: 2, limits_on: 0, limit_extra: 0, limit_nodes: 3000, ads_more_pours: 5, ads_more_max: 3 };
+const LATER = { veil_extra: 2, idle_nudge: 25, ads_on: 0, ads_free_hints: 2, ads_hint_pack: 3, ads_first_level: 5, ads_every_wins: 2, ads_gap: 150, ads_session_cap: 6, ads_test_seconds: 5, ads_test_skip: 2, limits_on: 0, limit_extra: 0, limit_nodes: 3000, ads_more_pours: 5, ads_more_max: 3, veil_fps: 12, auto_res: 1 };
 const tune = new Proxy({}, { get: (_, k) => (CONFIG[k] || { value: LATER[k] }).value }); // live: tune.speed is CONFIG.speed.value
 const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
 const W = 720, H = 1280;        // logical size: portrait phone
@@ -64,19 +64,39 @@ const events = []; // window.game.events: anything the game wants a run to see
 
 // ---- Screen ---------------------------------------------------------------------------
 const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+let ctx = canvas.getContext('2d'); // let: a flask's picture is drawn once into its own small canvas (P1)
 let VIEW_R = 1;
 function fit() { // fills the window at any size and pixel ratio
   const s = Math.min(innerWidth / W, innerHeight / H);
-  const r = s * (devicePixelRatio || 1);
+  const r = s * Math.min(devicePixelRatio || 1, resCap);
   VIEW_R = r;
   canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
   canvas.style.width = Math.round(W * s) + 'px'; canvas.style.height = Math.round(H * s) + 'px';
   canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * s) / 2)) + 'px';
   ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = true;
-  bgCache = {};
+  bgCache = {}; dropSprites(); if (glowCache) glowCache.cv.width = glowCache.cv.height = 0; glowCache = null;
+  for (const y in shelfCache) shelfCache[y].cv.width = shelfCache[y].cv.height = 0; shelfCache = {};
 }
 let bgCache = {}; // one painted wall per souk
+// P1 (performance, 2026-12-05): a flask at rest is drawn once into its own small canvas and copied each frame,
+// pixel for pixel; only what moves is drawn live. The lamp's glow is drawn once and copied with its flicker.
+let sprites = [], spriteLay = null, glowCache = null, shelfCache = {};
+// P1: a phone that cannot keep up gets fewer pixels: after about 2 s of play under about 38 frames a second, the
+// canvas drops to 80% of its pixel ratio (never under 1.5, at most three times a visit). A step that does not make
+// the frames clearly faster (a screen held at 30 by a battery saver) is taken back, and no more are tried.
+// tune.auto_res 0: never.
+let resCap = Infinity, resSteps = 0, resBefore = null, lastTs = 0; const paceGaps = [];
+function watchPace(gap) {
+  if (!(tune.auto_res > 0) || resSteps >= 3 || scene !== 'play' || ADS.busy || gap > 250) { paceGaps.length = 0; return; }
+  paceGaps.push(gap); if (paceGaps.length < 120) return;
+  const med = paceGaps.sort((a, b) => a - b)[60], now = Math.min(devicePixelRatio || 1, resCap); paceGaps.length = 0;
+  if (resBefore && med > resBefore.med * 0.85) { // it did not help: put the pixels back and stop
+    resCap = resBefore.cap; resBefore = null; resSteps = 3; fit(); events.push({ type: 'res', ratio: Math.min(devicePixelRatio || 1, resCap), back: true }); return;
+  }
+  resBefore = null;
+  if (med > 26 && now > 1.5) { resBefore = { med, cap: resCap }; resCap = Math.max(1.5, now * 0.8); resSteps++; fit(); events.push({ type: 'res', ratio: resCap }); }
+}
+function dropSprites() { for (const c of sprites) if (c) c.cv.width = c.cv.height = 0; sprites = []; spriteLay = null; }
 addEventListener('resize', fit); fit();
 const ARABIC = /[؀-ۿ]/;
 function setFont(size, weight = '') { ctx.font = `${weight} ${size}px ${FONT}`; }
@@ -1043,9 +1063,18 @@ function drawHand(x, y, s, t) {
 /** The brass lamp: a pierced lantern on a chain, warm light falling on the shelf. */
 function drawLamp(x, y, s, t) {
   const fl = 0.9 + 0.1 * Math.sin(t * 7.3) * Math.sin(t * 3.1);
-  const glow = ctx.createRadialGradient(x, y + s * 0.6, 10, x, y + s * 2, s * 9);
-  glow.addColorStop(0, `rgba(255,196,110,${0.34 * fl})`); glow.addColorStop(0.5, `rgba(255,170,80,${0.1 * fl})`); glow.addColorStop(1, 'rgba(255,160,70,0)');
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  // P1: the glow is painted once, at half size (it is a soft gradient), down to where it fades out; the flicker
+  // scales every stop's alpha alike, so it is the same picture drawn with globalAlpha
+  const key = x + ',' + y + ',' + s, gh = Math.min(H, y + s * 11);
+  if (!glowCache || glowCache.key !== key) {
+    const cv = glowCache ? glowCache.cv : document.createElement('canvas'), c2 = cv.getContext('2d');
+    cv.width = Math.ceil(W / 2) + 2; cv.height = Math.ceil(gh / 2) + 2; c2.scale(0.5, 0.5); // a margin past the edges, so they are not smoothed against nothing
+    const glow = c2.createRadialGradient(x, y + s * 0.6, 10, x, y + s * 2, s * 9);
+    glow.addColorStop(0, 'rgba(255,196,110,0.34)'); glow.addColorStop(0.5, 'rgba(255,170,80,0.1)'); glow.addColorStop(1, 'rgba(255,160,70,0)');
+    c2.fillStyle = glow; c2.fillRect(0, 0, cv.width * 2, cv.height * 2);
+    glowCache = { cv, key, h: gh };
+  }
+  ctx.globalAlpha = fl; ctx.drawImage(glowCache.cv, 0, 0, W / 2, glowCache.h / 2, 0, 0, W, glowCache.h); ctx.globalAlpha = 1;
   ctx.strokeStyle = '#a77a2e'; ctx.lineWidth = 3;
   ctx.beginPath(); for (let k = 0; k < 4; k++) { ctx.moveTo(x - 3, y - s * 0.9 + k * s * 0.2); ctx.lineTo(x + 3, y - s * 0.8 + k * s * 0.2); } ctx.stroke();
   ctx.fillStyle = '#b5852f'; ctx.beginPath(); ctx.moveTo(x - s * 0.18, y); ctx.quadraticCurveTo(x, y - s * 0.32, x + s * 0.18, y); ctx.closePath(); ctx.fill();
@@ -1159,7 +1188,19 @@ function drawWall(n = 0) { // the souk's wall: painted panels with grain and a c
   }
   ctx.drawImage(bgCache[key], 0, 0, W, H);
 }
+/** P1: a shelf is painted once per height into a small canvas on the screen's pixel grid, then copied. */
 function drawShelf(y) {
+  let c = shelfCache[y];
+  if (!c) {
+    const r = VIEW_R, y0 = Math.floor((y - 2) * r), w = Math.ceil(W * r), h = Math.ceil((y + 60) * r) - y0, cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const keep = ctx; ctx = cv.getContext('2d'); ctx.setTransform(r, 0, 0, r, 0, -y0);
+    try { paintShelf(y); } finally { ctx = keep; }
+    c = shelfCache[y] = { cv, y0 };
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(c.cv, 0, c.y0); ctx.restore();
+}
+function paintShelf(y) {
   ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(20, y + 30, W - 40, 26);
   const g = ctx.createLinearGradient(0, y, 0, y + 30); g.addColorStop(0, '#8a5530'); g.addColorStop(0.3, '#6b3f20'); g.addColorStop(1, '#3f2210');
   ctx.fillStyle = g; ctx.fillRect(14, y, W - 28, 30);
@@ -1201,6 +1242,32 @@ function flaskPose(k) { // where flask k's mouth is and how far it tilts
   for (const s of state.shake) if (s.f === k) { const age = state.t - s.t; if (age < 0.3) x += Math.sin(age * 60) * 7 * (1 - age / 0.3); }
   return { x, y, ang };
 }
+/**
+ * P1: flask k at rest, drawn by drawFlask once into a small canvas on the same pixel grid as the screen, then copied
+ * pixel for pixel while nothing in it changes. A veiled layer's waves move with time, so such a flask is drawn
+ * again tune.veil_fps times a second (each flask on its own beat); 0 draws it live every frame.
+ */
+function drawFlaskSprite(k, g, P, layers, o) {
+  const veil = layers.some(L => L.hidden);
+  if (veil && !(tune.veil_fps > 0)) { drawFlask(g, P.x, P.y, 0, layers, o); return; }
+  if (spriteLay !== state.lay) { dropSprites(); spriteLay = state.lay; }
+  let t = 0;
+  if (veil) { const f = tune.veil_fps, off = (k % 5) / 5; t = (Math.floor(o.t * f + off) - off) / f; }
+  const key = layers.map(L => (L.hidden ? '?' : '') + L.c).join(',') + '|' + (o.stopper >= 0 ? 's' : '') + '|' + t;
+  let c = sprites[k];
+  if (!c || c.key !== key) {
+    const r = VIEW_R, x0 = Math.floor((P.x - g.w / 2 - 16) * r), y0 = Math.floor((P.y - g.neckW * 1.3 - 12) * r);
+    const w = Math.ceil((P.x + g.w / 2 + 16) * r) - x0, h = Math.ceil((P.y + g.totalH + 6) * r) - y0;
+    if (!c) c = sprites[k] = { cv: document.createElement('canvas') };
+    if (c.cv.width !== w || c.cv.height !== h) { c.cv.width = w; c.cv.height = h; }
+    const c2 = c.cv.getContext('2d'), keep = ctx;
+    c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, w, h); c2.setTransform(r, 0, 0, r, -x0, -y0);
+    ctx = c2;
+    try { drawFlask(g, P.x, P.y, 0, layers, { ...o, t }); } finally { ctx = keep; }
+    c.key = key; c.x = x0; c.y = y0;
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(c.cv, c.x, c.y); ctx.restore();
+}
 function drawShop(sparks = true) {
   drawWall(wallOf(state.level));
   drawLamp(W / 2, 46, 64, state.t);
@@ -1221,7 +1288,10 @@ function drawShop(sparks = true) {
     const sealT = state.sealedAt[k];
     const stopper = sealT >= 0 && state.t >= sealT ? state.t - sealT : -1;
     const wax = k === LOCK && state.lock ? { left: LOCK_NEED - sealedCount(state.st, state.cap), age: state.lockAt < 0 ? -1 : state.t - state.lockAt } : null;
-    drawFlask(geo(k), pose.x, pose.y, pose.ang, flaskLayers(k), { glow, stopper, t: state.t, small: P.small, wax });
+    const layers = flaskLayers(k), o = { glow, stopper, t: state.t, small: P.small, wax };
+    // P1: a flask at rest is copied from its picture; one that moves, glows, pours, takes a pour, or has wax is drawn live
+    if (!glow && !wax && !pose.ang && pose.x === P.x && pose.y === P.y && !(a && (a.i === k || a.j === k)) && (stopper < 0 || stopper >= tune.stopper_time)) drawFlaskSprite(k, geo(k), P, layers, o);
+    else drawFlask(geo(k), pose.x, pose.y, pose.ang, layers, o);
     if (stopper >= 0 && state.st[k].length) drawWisp(pose.x, pose.y - lay.g.neckW * 0.95, SCENT[ci(state.st[k][0])].hi, state.t + k, Math.min(1, stopper / 0.8));
     if (state.kbd && state.cursor === k && state.phase === 'play') {
       ctx.fillStyle = '#ffe08a'; const cy = lay.shelfY[P.row] + 50;
@@ -1712,15 +1782,31 @@ function step() {
   scenes[scene].update(STEP); hit.clear();
 }
 let last, acc = 0, ALPHA = 1;
+// P1: ?perf=1 shows the frame times at the bottom of the screen (the last 2 seconds), for a phone that still stutters
+const PERF = params.get('perf') === '1', perf = { gap: [], step: [], draw: [] };
 function tick() {
   const now = clock.now();
   acc += Math.min(now - last, 0.25); last = now;
+  const t0 = PERF ? performance.now() : 0;
   while (acc >= STEP) { step(); acc -= STEP; }
   ALPHA = acc / STEP;
+  const t1 = PERF ? performance.now() : 0;
   drawFrame();
+  if (PERF) { perf.step.push(t1 - t0); perf.draw.push(performance.now() - t1); for (const k of ['step', 'draw']) if (perf[k].length > 120) perf[k].shift(); }
 }
-function drawFrame() { scenes[scene].draw(); }
-function frame() { tick(); requestAnimationFrame(frame); }
+function drawPerf() {
+  const q = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? [b[b.length >> 1], b[b.length - 1]] : [0, 0]; };
+  const [gm, gw] = q(perf.gap), [sm, sw] = q(perf.step), [dm, dw] = q(perf.draw);
+  const line = `${gm ? Math.round(1000 / gm) : 0} fps · frame ${gm.toFixed(1)} (worst ${gw.toFixed(0)}) · logic ${sm.toFixed(1)} (${sw.toFixed(0)}) · draw ${dm.toFixed(1)} (${dw.toFixed(0)}) ms · x${VIEW_R.toFixed(2)} (dpr ${Math.min(devicePixelRatio || 1, resCap).toFixed(2)})`;
+  ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, H - 30, W, 30);
+  text(line, W / 2, H - 15, 19, '#9f9');
+}
+function drawFrame() { scenes[scene].draw(); if (PERF) drawPerf(); }
+function frame(ts) {
+  const gap = lastTs ? ts - lastTs : 0; lastTs = ts;
+  if (gap) { watchPace(gap); if (PERF) { perf.gap.push(gap); if (perf.gap.length > 120) perf.gap.shift(); } }
+  tick(); requestAnimationFrame(frame);
+}
 function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
 
 // ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
