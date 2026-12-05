@@ -392,6 +392,7 @@ function limitOf(lv) {
   return Math.max(d.par, base + tune.limit_extra + (d.veil ? tune.veil_extra : 0));
 }
 /** Arabic counting for pours: سكبة واحدة، سكبتان، 3 سكبات ... 10 سكبات، 11 سكبة ... */
+const countWord = n => n === 1 ? 'سكبة واحدة' : n === 2 ? 'سكبتان' : n >= 3 && n <= 10 ? `${n} سكبات` : `${n} سكبة`; // QA m1: a count on its own
 const poursWord = n => n === 1 ? 'سكبة واحدة' : n === 2 ? 'سكبتين' : n >= 3 && n <= 10 ? `${n} سكبات` : `${n} سكبة`; // after a verb or a preposition
 // L1 in the shop's own words (the owner, 2026-12-03): every pour lets some of the scent fly off; poured too
 // often, the perfume spoils (فسد العطر). Undo brings the scent back.
@@ -611,6 +612,7 @@ function restartLevel(fresh) {
   state.st.forEach((f, i) => unveilTop(f, state.hidden[i]));
   markSeen();
   state.moves = 0; state.undo = []; state.sel = -1; state.anim = null; state.hint = null; state.hintUsed = false;
+  state.cursor = 0; // QA B1: it could still point at the small flask that the restart took away
   state.sealedAt = state.st.map(f => isSealed(f, state.cap) ? 0 : -1);
   state.lockAt = LOCK >= 0 && !isLocked(state.st, state.cap) ? 0 : -1;
   state.phase = 'play'; state.stuck = false; state.dead = false; state.out = false; state.short = false; state.plan = null; state.winAt = 0; state.celebrateAt = 0;
@@ -678,7 +680,7 @@ function afterChange(poured) {
       state.lockAt = state.t + delay + 0.3; sfx.unlock(delay + 0.3); events.push({ type: 'unlock' });
       state.msg = 'انكسر الشمع: القارورة مفتوحة الآن';
     }
-    if (!open) state.lockAt = -1;
+    if (!open) { state.lockAt = -1; if (state.msg === 'انكسر الشمع: القارورة مفتوحة الآن') state.msg = null; } // QA m3
   }
   state.stuck = false; state.dead = false; state.out = false; state.short = false;
   if (isSolved(state.st, cap)) { state.celebrateAt = state.t + delay + 0.3; state.winAt = state.celebrateAt + 1.2; state.phase = 'won'; return; } // 1.2 s of the finished board before the panel
@@ -832,7 +834,7 @@ function showHint() {
     state.hint = { i: r.path[0][0], j: r.path[0][1], t: state.t }; sfx.hint();
     state.cursor = state.sel === r.path[0][0] ? r.path[0][1] : r.path[0][0];
     events.push({ type: 'hint', i: r.path[0][0], j: r.path[0][1] });
-  } else { state.dead = true; state.msg = 'لا حل من هنا: تراجع بضع سكبات'; sfx.nope(); }
+  } else { state.dead = true; state.msg = 'لا حل من هنا: تراجع بضع سكبات'; sfx.nope(); return false; } // QA M4: no pour shown, so no hint spent
   return true;
 }
 function finishLevel() {
@@ -1417,7 +1419,7 @@ function drawHud() {
   }
   if (state.phase !== 'deal') {
     const d = state.daily ? null : DATA[state.level - 1];
-    const note = !d ? '' : d.cap < tune.capacity ? ' · قوارير ضيقة' : d.cap > tune.capacity ? ' · قوارير طويلة' : d.empties === 1 ? ' · رف ضيق' : '';
+    const note = !d || d.lv === 1 ? '' : d.cap < tune.capacity ? ' · قوارير ضيقة' : d.cap > tune.capacity ? ' · قوارير طويلة' : d.empties === 1 ? ' · رف ضيق' : '';
     text(`السكبات ${state.moves} · الهدف ${state.par}${note}`, W / 2, 196, 28, '#e9d3a8');
     if (state.limit && scene === 'play') drawLeft();
   }
@@ -1710,10 +1712,15 @@ const scenes = {
       stepSparks(dt);
       if (state.anim) { state.anim.t += dt; if (state.anim.t >= tune.pour_time) state.anim = null; }
       if (state.hint && state.t - state.hint.t > tune.hint_time) state.hint = null;
-      if (state.phase === 'won') { if (state.t >= state.winAt && !state.anim) finishLevel(); return; }
+      if (state.phase === 'won') { // QA M1: a key in the win beat skips to the results; it never throws the win away
+        const skip = ['Escape', 'KeyR', 'Enter', 'Space', 'KeyN'].some(k => pressed(k));
+        if ((state.t >= state.winAt || skip) && !state.anim) finishLevel();
+        return;
+      }
       if (!state.stuck && !state.out) { state.time += dt; state.idle += dt; } // S1: the play log's time (not shown in play); idle: time since the last pour
       if (pressed('KeyE')) { if (state.out) askMore(); else askExtraFlask(); }
       const n = state.st.length, lay = state.lay;
+      if (!(state.cursor >= 0 && state.cursor < n)) state.cursor = 0; // never a flask that is not on the shelf
       if (pressed('ArrowRight')) { state.kbd = true; state.cursor = (state.cursor + 1) % n; }
       if (pressed('ArrowLeft')) { state.kbd = true; state.cursor = (state.cursor + n - 1) % n; }
       if ((pressed('ArrowDown') || pressed('ArrowUp')) && lay.rows === 2) {
@@ -1730,6 +1737,7 @@ const scenes = {
     pointer(ev) {
       if (handleMute(ev)) return;
       if (state.phase === 'deal') return;
+      if (state.phase === 'won') { if (ev.type === 'up' && !state.anim && state.t >= state.celebrateAt + 0.4) finishLevel(); return; } // QA M1
       const btns = state.out ? [...(outOffer() ? ['sMore'] : []), 'menu', 'sUndo', 'sRestart']
         : state.stuck ? [...(stuckOffer() ? ['sExtra'] : []), 'menu', 'sUndo', 'sRestart'] : ['menu', 'undo', 'hint', 'restart'];
       if (ev.type === 'down') {
@@ -1777,11 +1785,12 @@ const scenes = {
     },
     pointer(ev) {
       if (handleMute(ev)) return;
-      if (ev.type === 'down') { state.btnDown = B[buttonAt(ev, ['next', 'again'])] || null; return; }
+      if (ev.type === 'down') { state.btnDown = B[buttonAt(ev, ['next', 'again', 'menu'])] || null; return; }
       const was = state.btnDown; state.btnDown = null;
       if (ev.type !== 'up') return;
-      const k = buttonAt(ev, ['next', 'again']); if (!k || B[k] !== was) return;
-      if (k === 'next') nextLevel(); else { scene = 'play'; restartLevel(false); }
+      const k = buttonAt(ev, ['next', 'again', 'menu']); if (!k || B[k] !== was) return;
+      if (k === 'menu') { sfx.ui(); toTitle(); } // QA m2: it was drawn but did nothing
+      else if (k === 'next') nextLevel(); else { scene = 'play'; restartLevel(false); }
     },
     draw() {
       drawShop(false); drawHud();
@@ -1800,8 +1809,8 @@ const scenes = {
         drawStar(W / 2 + (1 - k) * 104, y + 126, 40 * pop, on);
       }
       text(state.limit ? `السكبات ${state.moves} من ${state.limit} · الهدف ${state.par}` : `السكبات ${state.moves} · الهدف ${state.par}`, W / 2, y + 198, 30, '#f6e3bd', 'center', 'bold');
-      if (state.daily) text(`سلسلة الأيام: ${state.streak}${state.best ? ` · أفضل اليوم: ${state.best.moves} سكبة` : ''}`, W / 2, y + 238, 28, '#ffe2a6', 'center', 'bold');
-      else if (state.best) text(`أفضل نتيجة: ${state.best.moves} سكبة`, W / 2, y + 238, 28, '#e9d3a8');
+      if (state.daily) text(`سلسلة الأيام: ${state.streak}${state.best ? ` · أفضل اليوم: ${countWord(state.best.moves)}` : ''}`, W / 2, y + 238, 28, '#ffe2a6', 'center', 'bold');
+      else if (state.best) text(`أفضل نتيجة: ${countWord(state.best.moves)}`, W / 2, y + 238, 28, '#e9d3a8');
       const why = state.hintUsed ? 'التلميح يحجب النجمة الثالثة' // T2: the gentler rule, said in numbers
         : state.stars >= 3 ? '' : `ثلاث نجوم بزيادة ${poursWord(state.s3)} أو أقل على الهدف، ونجمتان بزيادة ${poursWord(state.s2)}`;
       if (why) wrap(why, 26, w - 60, '').slice(0, 2).forEach((ln, k) => text(ln, W / 2, y + 276 + k * 30, 25, '#e9d3a8'));
