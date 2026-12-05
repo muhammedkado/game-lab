@@ -458,14 +458,15 @@ function dealAttempt() {
 }
 
 // ---- Layout -------------------------------------------------------------------------------
+const RES_TOP = 800; // the results sheet's top: the upper shelf of finished flasks stays in view
 const B = {
   mute: { x: 624, y: 16, w: 80, h: 80 }, menu: { x: 16, y: 16, w: 80, h: 80 }, home: { x: 16, y: 16, w: 80, h: 80 },
   undo: { x: 492, y: 1112, w: 196, h: 128 }, hint: { x: 262, y: 1112, w: 196, h: 128 }, restart: { x: 32, y: 1112, w: 196, h: 128 },
   start: { x: 296, y: 640, w: 394, h: 104 }, daily: { x: 30, y: 640, w: 250, h: 104 },
   pgNext: { x: 30, y: 762, w: 84, h: 84 }, pgPrev: { x: 606, y: 762, w: 84, h: 84 }, // Arabic pages turn leftwards
-  next: { x: 150, y: 820, w: 420, h: 106 }, again: { x: 210, y: 946, w: 300, h: 88 },
+  next: { x: 306, y: 1152, w: 384, h: 100 }, again: { x: 30, y: 1152, w: 256, h: 100 }, // on the results sheet, side by side
   sUndo: { x: 380, y: 640, w: 230, h: 100 }, sRestart: { x: 110, y: 640, w: 230, h: 100 },
-  sExtra: { x: 100, y: 612, w: 520, h: 112 }, sMore: { x: 100, y: 612, w: 520, h: 112 },
+  sExtra: { x: 100, y: 956, w: 520, h: 112 }, sMore: { x: 100, y: 956, w: 520, h: 112 }, // the stuck and spoiled sheets sit at the bottom
   stats: { x: 528, y: 16, w: 80, h: 80 }, back: { x: 220, y: 1172, w: 280, h: 86 },
 };
 const TILE = k => ({ x: 70 + (3 - k % 4) * 150, y: 862 + Math.floor(k / 4) * 116, w: 130, h: 102 }); // a souk's twelve tiles, first on the right
@@ -517,7 +518,7 @@ function reset() {
   state = {
     t: 0, level: 1, phase: 'deal', dealer: null, st: [], hidden: [], start: null, par: 0, cap: 4, moves: 0,
     undo: [], sel: -1, anim: null, sealedAt: [], hint: null, hintUsed: false, stuck: false, dead: false,
-    cursor: 0, kbd: false, lay: null, plan: null, msg: null, winAt: 0, stars: 0, best: null, btnDown: null,
+    cursor: 0, kbd: false, lay: null, plan: null, msg: null, winAt: 0, celebrateAt: 0, stars: 0, best: null, btnDown: null,
     shake: [], score: 0, gained: '', allDone: false,
     daily: false, time: 0, hard: false, extraUsed: false, extraOk: null, streak: 0,
     veil: 0, lock: null, lockAt: -1, seen: [], bursts: [], sparks: [], idle: 0, soukDone: false,
@@ -606,7 +607,7 @@ function restartLevel(fresh) {
   state.moves = 0; state.undo = []; state.sel = -1; state.anim = null; state.hint = null; state.hintUsed = false;
   state.sealedAt = state.st.map(f => isSealed(f, state.cap) ? 0 : -1);
   state.lockAt = LOCK >= 0 && !isLocked(state.st, state.cap) ? 0 : -1;
-  state.phase = 'play'; state.stuck = false; state.dead = false; state.out = false; state.short = false; state.plan = null; state.winAt = 0;
+  state.phase = 'play'; state.stuck = false; state.dead = false; state.out = false; state.short = false; state.plan = null; state.winAt = 0; state.celebrateAt = 0;
   state.bursts = []; state.sparks = []; state.idle = 0;
   state.hintsLeft = tune.ads_free_hints; state.offerSeen = {}; // A1: with ads on, an attempt starts with its free hints
   if (!fresh) { sfx.ui(); state.msg = null; }
@@ -674,7 +675,7 @@ function afterChange(poured) {
     if (!open) state.lockAt = -1;
   }
   state.stuck = false; state.dead = false; state.out = false; state.short = false;
-  if (isSolved(state.st, cap)) { state.winAt = state.t + delay + 0.9; state.phase = 'won'; return; }
+  if (isSolved(state.st, cap)) { state.celebrateAt = state.t + delay + 0.3; state.winAt = state.celebrateAt + 1.2; state.phase = 'won'; return; } // 1.2 s of the finished board before the panel
   if (state.limit && state.moves >= state.limit) { // L1: no pour left of the limit; undo gives pours back
     state.out = true; state.sel = -1; events.push({ type: 'out' });
     if (poured) playLog.row(q => { q.o = (q.o || 0) + 1; });
@@ -1322,6 +1323,9 @@ function drawShop(sparks = true) {
     let glow = null;
     if (state.hint && (k === state.hint.i || k === state.hint.j)) glow = `rgba(255,210,90,${0.55 + 0.35 * Math.sin(state.t * 6)})`;
     if (state.sel === k) glow = 'rgba(255,236,170,0.85)';
+    if (state.phase === 'won' && state.celebrateAt && state.t >= state.celebrateAt && state.st[k].length) { // the win beat: every finished flask glows, two pulses
+      const u = (state.t - state.celebrateAt) / 1.2; glow = `rgba(255,210,122,${0.35 + 0.55 * Math.abs(Math.sin(Math.min(1, u) * Math.PI * 2))})`;
+    }
     const lifted = state.sel >= 0 && state.sel !== k && !a && state.phase === 'play';
     const legal = lifted && canPour(state.st, state.sel, k, state.cap);
     if (legal && !glow) glow = 'rgba(232,192,106,0.55)'; // where the lifted flask can pour
@@ -1363,6 +1367,24 @@ function drawShop(sparks = true) {
     }
   }
   if (sparks) drawSparks();
+  drawPetals();
+}
+/** The win beat: petals in the level's own scents fall from the lamp for about 2.5 s (drawn under the results sheet). */
+function drawPetals() {
+  if (!state.celebrateAt || state.t < state.celebrateAt) return;
+  const age = state.t - state.celebrateAt; if (age > 3) return;
+  const cols = [...new Set((state.start || []).join(''))].map(c => SCENT[ci(c)]).filter(Boolean);
+  if (!cols.length) return;
+  const n = CHEAP ? 22 : 50;
+  for (let i = 0; i < n; i++) {
+    const d = hash01(i, 11) * 0.5, a = age - d; if (a < 0) continue;
+    const sp = 260 + hash01(i, 12) * 240, x = W / 2 + (hash01(i, 13) - 0.5) * W * 1.1 * Math.min(1, a * 2.2) + Math.sin(a * 3 + i) * 22;
+    const y = 110 + a * sp + 40 * a * a; if (y > H + 20) continue;
+    const sc = cols[i % cols.length], al = Math.min(1, (3 - age) / 0.6);
+    ctx.save(); ctx.globalAlpha = al; ctx.translate(x, y); ctx.rotate(a * (2 + hash01(i, 14) * 3) + i);
+    ctx.fillStyle = i % 4 ? sc.c : sc.hi; ctx.beginPath(); ctx.ellipse(0, 0, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
 }
 function guideTarget() { // what the drawn hand points at: the hint, or level 1's next move
   const m = state.hint ? [state.hint.i, state.hint.j] : state.plan;
@@ -1434,8 +1456,18 @@ function drawBanner() {
 /** T1: whether the stuck panel offers the free small flask; places its buttons. */
 function stuckOffer() {
   const offer = state.stuck && !state.extraUsed && state.extraOk !== false;
-  B.sUndo.y = B.sRestart.y = offer ? 746 : 640;
+  B.sUndo.y = B.sRestart.y = 1112;
   return offer;
+}
+/** The stuck and spoiled panels: a bottom sheet under a light dim, so the player still sees why. Returns its top. */
+function drawSheet(offer) {
+  ctx.fillStyle = 'rgba(15,8,4,0.35)'; ctx.fillRect(0, 0, W, H);
+  const top = offer ? 770 : 900;
+  const g = ctx.createLinearGradient(0, top - 40, 0, top); g.addColorStop(0, 'rgba(15,8,4,0)'); g.addColorStop(1, 'rgba(15,8,4,0.45)');
+  ctx.fillStyle = g; ctx.fillRect(0, top - 40, W, 40);
+  ctx.fillStyle = '#3a2412'; rr(24, top, W - 48, H - top + 40, 32); ctx.fill(); ctx.strokeStyle = '#d6a44c'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = 'rgba(214,164,76,0.55)'; rr(W / 2 - 40, top + 12, 80, 8, 4); ctx.fill(); // the sheet's handle
+  return top - 6;
 }
 /** A1: the gold "إعلان" tag on every button that leads to an ad. */
 function adPill(x, y) {
@@ -1447,10 +1479,8 @@ function adPill(x, y) {
 }
 function drawStuck() {
   const offer = stuckOffer(), paid = offer && adsOn();
-  ctx.fillStyle = 'rgba(15,8,4,0.66)'; ctx.fillRect(0, 0, W, H);
-  const top = offer ? 430 : 470, h = offer ? 450 : 300;
-  ctx.fillStyle = '#3a2412'; rr(70, top, W - 140, h, 28); ctx.fill(); ctx.strokeStyle = '#d6a44c'; ctx.lineWidth = 3; ctx.stroke();
-  text('لا توجد سكبات', W / 2, top + 62, 48, '#ffe2c4', 'center', 'bold');
+  const top = drawSheet(offer);
+  text('لا توجد سكبات', W / 2, top + 66, 44, '#ffe2c4', 'center', 'bold');
   const sub = paid ? 'القارورة الصغيرة بمشاهدة إعلان، والتراجع والإعادة مجانا'
     : offer ? 'كل المخارج هنا مجانية'
     : state.extraUsed ? 'استعملت القارورة الصغيرة: تراجع أو أعد المستوى، مجانا'
@@ -1471,17 +1501,15 @@ function drawStuck() {
 /** L2: whether the spoiled panel offers the drop of musk; places its buttons. */
 function outOffer() {
   const offer = canMore();
-  B.sUndo.y = B.sRestart.y = offer ? 746 : 640;
+  B.sUndo.y = B.sRestart.y = 1112;
   return offer;
 }
 /** L1: the limit is used up and the flasks are not done: the perfume has spoiled. Undo brings it back, free.
  * L2: with ads on, a drop of musk (a watched ad) lets it bear more pours; undo and restart stay free. */
 function drawOut() {
   const offer = outOffer();
-  ctx.fillStyle = 'rgba(15,8,4,0.66)'; ctx.fillRect(0, 0, W, H);
-  const top = offer ? 430 : 470, h = offer ? 450 : 300;
-  ctx.fillStyle = '#3a2412'; rr(70, top, W - 140, h, 28); ctx.fill(); ctx.strokeStyle = '#d6a44c'; ctx.lineWidth = 3; ctx.stroke();
-  text('فسد العطر', W / 2, top + 62, 48, '#ffe2c4', 'center', 'bold');
+  const top = drawSheet(offer);
+  text('فسد العطر', W / 2, top + 66, 44, '#ffe2c4', 'center', 'bold');
   const second = !offer ? `التراجع يعيده: جرّب ${poursWord(state.limit)} أو أقل`
     : state.moreBack ? `لا حل من هنا: المسك يعيدك ${stepsWord(state.moreBack)}` : 'قطرة مسك تثبّته، والتراجع والإعادة مجانا'; // the steps back, said before the ad
   ['كثر السكب فطار عبيره', second]
@@ -1695,8 +1723,8 @@ const scenes = {
     pointer(ev) {
       if (handleMute(ev)) return;
       if (state.phase === 'deal') return;
-      const btns = state.out ? [...(outOffer() ? ['sMore'] : []), 'menu', 'sUndo', 'sRestart', 'undo', 'restart']
-        : state.stuck ? [...(stuckOffer() ? ['sExtra'] : []), 'menu', 'sUndo', 'sRestart', 'undo', 'restart'] : ['menu', 'undo', 'hint', 'restart'];
+      const btns = state.out ? [...(outOffer() ? ['sMore'] : []), 'menu', 'sUndo', 'sRestart']
+        : state.stuck ? [...(stuckOffer() ? ['sExtra'] : []), 'menu', 'sUndo', 'sRestart'] : ['menu', 'undo', 'hint', 'restart'];
       if (ev.type === 'down') {
         state.kbd = false;
         const k = buttonAt(ev, btns); if (k) { state.btnDown = B[k]; return; }
@@ -1726,7 +1754,7 @@ const scenes = {
       drawGuide();
       drawBanner();
       drawControls();
-      if (state.out) drawOut(); else if (state.stuck) drawStuck();
+      if (state.out) drawOut(); else if (state.stuck) drawStuck(); // the sheets cover the toolbar (drawn before them)
     },
   },
   results: {
@@ -1734,7 +1762,7 @@ const scenes = {
       state.t += dt; stepSparks(dt);
       const age = state.t - state.resAt; // the stars land one by one, each with its chime and sparks
       while (state.starsShown < state.stars && age >= 0.35 + state.starsShown * 0.32) {
-        const k = state.starsShown++; sfx.star(k); burst(W / 2 + (1 - k) * 118, 526, CHEAP ? 5 : 12, '#fff2c0', 0.8);
+        const k = state.starsShown++; sfx.star(k); burst(W / 2 + (1 - k) * 104, RES_TOP + 126, CHEAP ? 5 : 12, '#fff2c0', 0.8);
       }
       if (pressed('Enter') || pressed('Space') || pressed('KeyN')) nextLevel();
       else if (pressed('KeyR')) { scene = 'play'; restartLevel(false); }
@@ -1750,25 +1778,29 @@ const scenes = {
     },
     draw() {
       drawShop(false); drawHud();
-      ctx.fillStyle = 'rgba(15,8,4,0.55)'; ctx.fillRect(0, 0, W, H);
-      const x = 60, y = 330, w = W - 120, h = 730, age = state.t - state.resAt;
+      const age = state.t - state.resAt, k0 = Math.min(1, age / 0.32), slide = (1 - (1 - Math.pow(1 - k0, 3))) * (H - RES_TOP); // slides up
+      ctx.fillStyle = `rgba(15,8,4,${0.3 * k0})`; ctx.fillRect(0, 0, W, H);
+      ctx.save(); ctx.translate(0, slide);
+      const x = 24, y = RES_TOP, w = W - 48;
       const here = SOUKS[soukOf(state.level)], more = !state.daily && !state.allDone;
-      ctx.fillStyle = 'rgba(0,0,0,0.4)'; rr(x + 4, y + 10, w, h, 30); ctx.fill();
-      ctx.fillStyle = '#3a2412'; rr(x, y, w, h, 30); ctx.fill(); ctx.strokeStyle = '#d6a44c'; ctx.lineWidth = 4; ctx.stroke();
-      text(state.daily ? 'اكتمل عطر اليوم' : state.allDone ? 'أكملت كل الأسواق' : state.soukDone ? `أكملت ${here.souk}` : `اكتمل المستوى ${state.level}`, W / 2, y + 76, 44, '#ffe2a6', 'center', 'bold');
+      ctx.fillStyle = 'rgba(0,0,0,0.4)'; rr(x + 4, y - 8, w, H - y + 60, 32); ctx.fill();
+      ctx.fillStyle = '#3a2412'; rr(x, y, w, H - y + 40, 32); ctx.fill(); ctx.strokeStyle = '#d6a44c'; ctx.lineWidth = 4; ctx.stroke();
+      text(state.daily ? 'اكتمل عطر اليوم' : state.allDone ? 'أكملت كل الأسواق' : state.soukDone ? `أكملت ${here.souk}` : `اكتمل المستوى ${state.level}`, W / 2, y + 54, 40, '#ffe2a6', 'center', 'bold');
       if (state.hard) drawBadge(x + w - 62, y + 26);
-      for (let k = 0; k < 3; k++) { // first star on the right; a landed star swells, then settles
+      for (let k = 0; k < 3; k++) { // first star on the right; each pops 0 → 1.25 → 1 as it lands
         const on = k < state.starsShown, since = age - (0.35 + k * 0.32);
-        drawStar(W / 2 + (1 - k) * 118, y + 196, 50 * (on ? 1 + 0.35 * Math.max(0, 1 - since / 0.25) : 1), on);
+        const pop = on ? (since < 0.12 ? 0.4 + 7 * since : since < 0.3 ? 1.25 - 1.4 * (since - 0.12) : 1) : 1;
+        drawStar(W / 2 + (1 - k) * 104, y + 126, 40 * pop, on);
       }
-      text(state.limit ? `السكبات ${state.moves} من ${state.limit} · الهدف ${state.par}` : `السكبات ${state.moves} · الهدف ${state.par}`, W / 2, y + 300, 34, '#f6e3bd', 'center', 'bold');
-      if (state.daily) text(`سلسلة الأيام: ${state.streak}${state.best ? ` · أفضل اليوم: ${state.best.moves} سكبة` : ''}`, W / 2, y + 352, 28, '#ffe2a6', 'center', 'bold');
-      else if (state.best) text(`أفضل نتيجة: ${state.best.moves} سكبة`, W / 2, y + 352, 28, '#e9d3a8');
+      text(state.limit ? `السكبات ${state.moves} من ${state.limit} · الهدف ${state.par}` : `السكبات ${state.moves} · الهدف ${state.par}`, W / 2, y + 198, 30, '#f6e3bd', 'center', 'bold');
+      if (state.daily) text(`سلسلة الأيام: ${state.streak}${state.best ? ` · أفضل اليوم: ${state.best.moves} سكبة` : ''}`, W / 2, y + 238, 28, '#ffe2a6', 'center', 'bold');
+      else if (state.best) text(`أفضل نتيجة: ${state.best.moves} سكبة`, W / 2, y + 238, 28, '#e9d3a8');
       const why = state.hintUsed ? 'التلميح يحجب النجمة الثالثة' // T2: the gentler rule, said in numbers
         : state.stars >= 3 ? '' : `ثلاث نجوم بزيادة ${poursWord(state.s3)} أو أقل على الهدف، ونجمتان بزيادة ${poursWord(state.s2)}`;
-      if (why) wrap(why, 26, w - 60, '').slice(0, 2).forEach((ln, k) => text(ln, W / 2, y + 404 + k * 32, 26, '#e9d3a8'));
+      if (why) wrap(why, 26, w - 60, '').slice(0, 2).forEach((ln, k) => text(ln, W / 2, y + 276 + k * 30, 25, '#e9d3a8'));
       drawButton(B.next, !more ? 'القائمة' : state.soukDone ? `إلى ${SOUKS[soukOf(state.level + 1)].city}` : 'المستوى التالي', null, true);
       drawButton(B.again, 'أعد المستوى', null);
+      ctx.restore();
       drawSparks();
     },
   },
