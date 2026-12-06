@@ -200,6 +200,7 @@ const sfx = {
     noise(len, 1900, 2500, 0.035, t0, 1.2);
     for (let k = 0; k < 3 + n * 2; k++) tone(250 + 160 * a + ((k * 73) % 110) + k * 16, 0.07, 'sine', 0.075, t0 + 0.02 + k * 0.045, 80);
   },
+  take() { tone(660, 0.12, 'sine', 0.1, 0, 220); tone(990, 0.18, 'triangle', 0.08, 0.08); },
   served(delay) { [784, 988, 1175, 1568].forEach((f, k) => tone(f, 0.22, 'triangle', 0.12, delay + k * 0.08)); },
   chain(n, delay) { const f = 523 * Math.pow(2, Math.min(n - 1, 6) * 4 / 12); tone(f, 0.16, 'triangle', 0.13, delay); tone(f * 1.5, 0.22, 'sine', 0.07, delay + 0.07); },
   seal(delay) { tone(1047, 0.35, 'triangle', 0.14, delay); tone(1568, 0.45, 'sine', 0.09, delay + 0.06); tone(2093, 0.5, 'sine', 0.05, delay + 0.12); },
@@ -595,7 +596,7 @@ function loadDeal(r) {
   restartLevel(true);
   playLog.row(q => { q.a++; });
   state.msg = lv === 0 ? (state.hard ? 'عطر اليوم صعب: الهدف أطول، وله حل مؤكد' : 'عطر اليوم: يتغير كل يوم، وله حل مؤكد') : introMsg(lv);
-  if (state.order && !state.msg && !store.get('orderSeen', false)) { state.msg = 'زبون على الباب: اختم عطوره بالترتيب المطلوب قبل أن ينفد صبره'; store.set('orderSeen', true); }
+  if (state.order && !state.msg && !store.get('orderSeen2', false)) { state.msg = 'زبون على الباب: اختم عطوره بالترتيب، وكل قارورة يأخذها ترجع لك فارغة'; store.set('orderSeen2', true); }
   events.push({ type: 'dealt', level: lv, par: r.par, hard: state.hard });
 }
 /** R1: the top run of a flask is always in view: what you see on top is what will pour. */
@@ -630,7 +631,9 @@ function restartLevel(fresh) {
 function pushUndo() { state.undo.push({ st: state.st.slice(), hidden: state.hidden.map(a => a.slice()), moves: state.moves, order: state.order ? { stage: state.order.stage, status: state.order.status } : null }); }
 // ---- Customer orders (طلب الزبون): from level ORDER_FROM, a customer asks for two or three scents, sealed in that order,
 // within their patience (pours from the start). Served: the level's tile gets the customer's mark when the level is won.
-// Wrong order or no patience left: the customer leaves; the level goes on as before (it never fails, it costs no ad).
+// Each flask served in order is taken by the customer: it comes back empty a moment after its stopper lands, so serving
+// the order is a real help (more room on the shelf), not a label. Wrong order or no patience left: the customer leaves;
+// the level goes on as before (it never fails, it costs no ad).
 // The order is read from an answer the solver found for the level as dealt (the order its flasks were sealed in),
 // so it can always be served; patience = that answer's length + ORDER_SLACK. A level with a pour limit has no customer.
 const ORDER_FROM = 4, ORDER_SLACK = 4, orderCache = {};
@@ -657,7 +660,8 @@ function orderFor(lv) {
   return (orderCache[lv] = o);
 }
 function startOrder() {
-  const lv = state.level, o = !state.daily && lv >= ORDER_FROM && !state.limit0 ? orderFor(lv) : null;
+  const lv = state.level, o = !state.daily && lv >= ORDER_FROM && !state.limit0 && !state.lock ? orderFor(lv) : null; // no customer with a wax seal: a taken flask would count against it
+  state.takes = []; state.taken = [];
   state.order = o ? { seq: o.seq, patience: o.patience, stage: 0, status: 'open', at: state.t } : null;
 }
 /** After a change: move the order on when one of its flasks is newly sealed; it leaves on a wrong order or no patience. */
@@ -667,8 +671,24 @@ function stepOrder(k, delay) {
   if (at < 0) return;
   if (at === o.stage) {
     o.stage++;
+    state.takes.push({ k, c, t: state.t + delay + tune.stopper_time + 0.35 }); // the customer takes it once the stopper is in
     if (o.stage >= o.seq.length) { o.status = 'served'; o.at = state.t + delay; sfx.served(delay + tune.stopper_time); state.floats.push({ k, txt: 'خُدم الزبون ✓', t: state.t + delay + tune.stopper_time + 0.2, big: true }); events.push({ type: 'served' }); }
   } else if (at > o.stage) { o.status = 'left'; o.at = state.t + delay; state.msg = `مشى الزبون: أراد ${SCENT[o.seq[o.stage]].n} أولا. أكمل المستوى كما تحب`; events.push({ type: 'left', why: 'order' }); }
+}
+function applyTakes(all) {
+  if (!state.takes || !state.takes.length) return;
+  const due = state.takes.filter(q => all || state.t >= q.t); if (!due.length) return;
+  state.takes = state.takes.filter(q => !due.includes(q));
+  if (state.phase !== 'play') return; // the last seal won the level: the flasks stay for the celebration
+  for (const q of due) {
+    if (!isSealed(state.st[q.k], state.cap)) continue;
+    state.st = state.st.slice(); state.st[q.k] = '';
+    state.hidden = state.hidden.map((a, i) => (i === q.k ? [] : a));
+    state.sealedAt[q.k] = -1; state.taken.push({ k: q.k, c: q.c, t: state.t });
+    if (state.sel === q.k) state.sel = -1;
+    sfx.take(); events.push({ type: 'taken', f: q.k });
+  }
+  dropSprites(); afterChange(false);
 }
 function checkPatience() {
   const o = state.order; if (!o || o.status !== 'open' || state.moves < o.patience) return;
@@ -733,6 +753,7 @@ function tapFlask(f) {
   if (state.st[f].length && !isSealed(state.st[f], cap)) state.sel = f; else state.sel = -1;
 }
 function pour(i, j) {
+  applyTakes(true);
   const cap = state.cap, st = state.st;
   if (!canPour(st, i, j, cap)) return false;
   finishAnim();
@@ -889,7 +910,7 @@ function undo() {
 function popUndo() {
   const u = state.undo.pop(); if (!u) return false;
   finishAnim(); state.st = u.st; state.moves = u.moves; state.sel = -1; state.hint = null; state.idle = 0;
-  state.chain = { j: -1, n: 0 }; state.floats = []; // an undo ends the chain
+  state.chain = { j: -1, n: 0 }; state.floats = []; state.takes = []; state.taken = []; // an undo ends the chain and cancels a take on its way
   if (state.order && u.order) { // and takes the order back with it (the customer comes back)
     if (state.order.status === 'left' && u.order.status === 'open') state.msg = null;
     state.order.stage = u.order.stage; state.order.status = u.order.status;
@@ -1481,8 +1502,21 @@ function drawShop(sparks = true) {
     }
   }
   if (sparks) drawSparks();
+  drawTaken();
   drawFloats();
   drawPetals();
+}
+/** A taken flask lifts off the shelf and fades, as the customer carries it away. */
+function drawTaken() {
+  if (!state.taken || !state.taken.length || !state.lay) return;
+  state.taken = state.taken.filter(q => state.t - q.t < 0.7);
+  for (const q of state.taken) {
+    const P = state.lay.pos[q.k]; if (!P) continue;
+    const u = (state.t - q.t) / 0.7, e = 1 - Math.pow(1 - u, 2), g = geo(q.k);
+    ctx.save(); ctx.globalAlpha = 1 - u;
+    drawFlask(g, P.x, P.y - 160 * e, 0, [{ c: q.c, amt: g.cap, hidden: false }], { stopper: tune.stopper_time, t: state.t, glow: 'rgba(143,224,160,0.8)' });
+    ctx.restore();
+  }
 }
 /** Chain pours: the ×n rises from the flask's neck and fades (a sealed chain says so, bigger). */
 function drawFloats() {
@@ -1836,6 +1870,7 @@ const scenes = {
       if (state.phase === 'deal') { dealStep(); return; }
       stepSparks(dt);
       if (state.anim) { state.anim.t += dt; if (state.anim.t >= tune.pour_time) state.anim = null; }
+      if (state.phase === 'play' && !state.anim) applyTakes(false);
       if (state.hint && state.t - state.hint.t > tune.hint_time) state.hint = null;
       if (state.phase === 'won') { // QA M1: a key in the win beat skips to the results; it never throws the win away
         const skip = ['Escape', 'KeyR', 'Enter', 'Space', 'KeyN'].some(k => pressed(k));
