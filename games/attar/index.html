@@ -200,6 +200,7 @@ const sfx = {
     noise(len, 1900, 2500, 0.035, t0, 1.2);
     for (let k = 0; k < 3 + n * 2; k++) tone(250 + 160 * a + ((k * 73) % 110) + k * 16, 0.07, 'sine', 0.075, t0 + 0.02 + k * 0.045, 80);
   },
+  served(delay) { [784, 988, 1175, 1568].forEach((f, k) => tone(f, 0.22, 'triangle', 0.12, delay + k * 0.08)); },
   chain(n, delay) { const f = 523 * Math.pow(2, Math.min(n - 1, 6) * 4 / 12); tone(f, 0.16, 'triangle', 0.13, delay); tone(f * 1.5, 0.22, 'sine', 0.07, delay + 0.07); },
   seal(delay) { tone(1047, 0.35, 'triangle', 0.14, delay); tone(1568, 0.45, 'sine', 0.09, delay + 0.06); tone(2093, 0.5, 'sine', 0.05, delay + 0.12); },
   nope() { tone(150, 0.12, 'square', 0.07); },
@@ -594,6 +595,7 @@ function loadDeal(r) {
   restartLevel(true);
   playLog.row(q => { q.a++; });
   state.msg = lv === 0 ? (state.hard ? 'عطر اليوم صعب: الهدف أطول، وله حل مؤكد' : 'عطر اليوم: يتغير كل يوم، وله حل مؤكد') : introMsg(lv);
+  if (state.order && !state.msg && !store.get('orderSeen', false)) { state.msg = 'زبون على الباب: اختم عطوره بالترتيب المطلوب قبل أن ينفد صبره'; store.set('orderSeen', true); }
   events.push({ type: 'dealt', level: lv, par: r.par, hard: state.hard });
 }
 /** R1: the top run of a flask is always in view: what you see on top is what will pour. */
@@ -618,13 +620,98 @@ function restartLevel(fresh) {
   state.lockAt = LOCK >= 0 && !isLocked(state.st, state.cap) ? 0 : -1;
   state.phase = 'play'; state.stuck = false; state.dead = false; state.out = false; state.short = false; state.plan = null; state.winAt = 0; state.celebrateAt = 0;
   state.bursts = []; state.sparks = []; state.idle = 0; state.chain = { j: -1, n: 0 }; state.chainBest = 0; state.floats = [];
+  startOrder();
   state.hintsLeft = tune.ads_free_hints; state.offerSeen = {}; // A1: with ads on, an attempt starts with its free hints
   if (!fresh) { sfx.ui(); state.msg = null; }
   updatePlan();
 }
 
 // ---- Player actions -------------------------------------------------------------------
-function pushUndo() { state.undo.push({ st: state.st.slice(), hidden: state.hidden.map(a => a.slice()), moves: state.moves }); }
+function pushUndo() { state.undo.push({ st: state.st.slice(), hidden: state.hidden.map(a => a.slice()), moves: state.moves, order: state.order ? { stage: state.order.stage, status: state.order.status } : null }); }
+// ---- Customer orders (طلب الزبون): from level ORDER_FROM, a customer asks for two or three scents, sealed in that order,
+// within their patience (pours from the start). Served: the level's tile gets the customer's mark when the level is won.
+// Wrong order or no patience left: the customer leaves; the level goes on as before (it never fails, it costs no ad).
+// The order is read from an answer the solver found for the level as dealt (the order its flasks were sealed in),
+// so it can always be served; patience = that answer's length + ORDER_SLACK. A level with a pour limit has no customer.
+const ORDER_FROM = 4, ORDER_SLACK = 4, orderCache = {};
+function orderFor(lv) {
+  if (lv in orderCache) return orderCache[lv];
+  let o = null;
+  try {
+    const d = DATA[lv - 1], cap = d.cap;
+    const r = solveAny(d.st, cap, tune.hint_weight, tune.hint_nodes);
+    if (r.found && r.path.length) {
+      let st = d.st.slice(); const sealed = st.map(f => isSealed(f, cap)), seq = [];
+      for (const [i, j] of r.path) {
+        st = applyPour(st, i, j, pourAmount(st, i, j, cap));
+        st.forEach((f, k) => { if (!sealed[k] && isSealed(f, cap)) { sealed[k] = true; seq.push(ci(f[0])); } });
+      }
+      const want = lv >= 49 && seq.length >= 5 ? 3 : 2;
+      if (seq.length >= want) {
+        const pick = []; let from = 0; // spread over the answer, seeded by the level: same customer for everyone
+        for (let q = 0; q < want; q++) { const room = seq.length - (want - q) - from; const k = from + Math.floor(hash01(lv, 70 + q) * (room + 1)); pick.push(seq[k]); from = k + 1; }
+        o = { seq: pick, patience: r.path.length + ORDER_SLACK + (d.veil ? tune.veil_extra : 0) };
+      }
+    }
+  } catch (_) { o = null; }
+  return (orderCache[lv] = o);
+}
+function startOrder() {
+  const lv = state.level, o = !state.daily && lv >= ORDER_FROM && !state.limit0 ? orderFor(lv) : null;
+  state.order = o ? { seq: o.seq, patience: o.patience, stage: 0, status: 'open', at: state.t } : null;
+}
+/** After a change: move the order on when one of its flasks is newly sealed; it leaves on a wrong order or no patience. */
+function stepOrder(k, delay) {
+  const o = state.order; if (!o || o.status !== 'open') return;
+  const c = ci(state.st[k][0]), at = o.seq.indexOf(c);
+  if (at < 0) return;
+  if (at === o.stage) {
+    o.stage++;
+    if (o.stage >= o.seq.length) { o.status = 'served'; o.at = state.t + delay; sfx.served(delay + tune.stopper_time); state.floats.push({ k, txt: 'خُدم الزبون ✓', t: state.t + delay + tune.stopper_time + 0.2, big: true }); events.push({ type: 'served' }); }
+  } else if (at > o.stage) { o.status = 'left'; o.at = state.t + delay; state.msg = `مشى الزبون: أراد ${SCENT[o.seq[o.stage]].n} أولا. أكمل المستوى كما تحب`; events.push({ type: 'left', why: 'order' }); }
+}
+function checkPatience() {
+  const o = state.order; if (!o || o.status !== 'open' || state.moves < o.patience) return;
+  o.status = 'left'; o.at = state.t; state.msg = 'نفد صبر الزبون فمشى. أكمل المستوى كما تحب'; events.push({ type: 'left', why: 'patience' });
+}
+const servedLevels = () => store.get('served', {});
+function servedIn(from, to) { const s = servedLevels(); let n = 0; for (let lv = from; lv <= to; lv++) if (s[lv]) n++; return n; }
+/** The customer: a small figure in a turban. */
+function drawCustomer(x, y, s, c) {
+  ctx.fillStyle = c;
+  ctx.beginPath(); ctx.arc(x, y - s * 0.12, s * 0.2, 0, Math.PI * 2); ctx.fill(); // head
+  ctx.beginPath(); ctx.ellipse(x, y - s * 0.3, s * 0.26, s * 0.12, 0, Math.PI, 0); ctx.fill(); // turban
+  ctx.beginPath(); ctx.moveTo(x - s * 0.38, y + s * 0.42); ctx.quadraticCurveTo(x - s * 0.36, y + s * 0.1, x, y + s * 0.1); ctx.quadraticCurveTo(x + s * 0.36, y + s * 0.1, x + s * 0.38, y + s * 0.42); ctx.closePath(); ctx.fill(); // shoulders
+}
+/** The order card under the level's name: the scents in order (first on the right), how many pours of patience are left. */
+function drawOrder() {
+  const o = state.order; if (!o || state.phase === 'deal') return;
+  const y = 222, h = 54, chip = 40, gap = 30, n = o.seq.length;
+  const done = o.status === 'served', gone = o.status === 'left';
+  const left = Math.max(0, o.patience - state.moves);
+  const label = done ? 'خُدم الزبون' : gone ? 'مشى الزبون' : 'زبون يطلب';
+  setFont(26, 'bold'); ctx.direction = 'rtl'; const lw = ctx.measureText(label).width; const pw = done || gone ? 0 : ctx.measureText(`صبره ${left}`).width + 24; ctx.direction = 'ltr';
+  const w = 26 + 44 + lw + 18 + n * chip + (n - 1) * gap + 18 + pw + 14, x = W / 2 - w / 2;
+  ctx.save(); if (gone) ctx.globalAlpha = 0.55;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; rr(x + 2, y + 4, w, h, h / 2); ctx.fill();
+  ctx.fillStyle = done ? '#24401f' : '#3a2412'; rr(x, y, w, h, h / 2); ctx.fill();
+  const pulse = !done && !gone && left <= 3 ? 0.6 + 0.4 * Math.sin(state.t * 6) : 1;
+  ctx.strokeStyle = done ? '#8fe0a0' : left <= 3 && !gone ? `rgba(255,154,122,${pulse})` : '#d6a44c'; ctx.lineWidth = 2.5; ctx.stroke();
+  let cx = x + w - 26 - 22; // right to left: the customer, the words, the scents, the patience
+  drawCustomer(cx, y + h / 2, 44, done ? '#8fe0a0' : '#e9c98a'); cx -= 22 + 10;
+  text(label, cx, y + h / 2 + 1, 26, done ? '#c8f5d0' : '#f6e3bd', 'right', 'bold'); cx -= lw + 18;
+  for (let q = 0; q < n; q++) {
+    const sc = SCENT[o.seq[q]], px = cx - chip / 2, got = q < o.stage;
+    ctx.fillStyle = sc.c; ctx.beginPath(); ctx.arc(px, y + h / 2, chip / 2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = got ? '#8fe0a0' : 'rgba(255,240,210,0.7)'; ctx.lineWidth = got ? 4 : 2; ctx.stroke();
+    drawEmblem(sc.em, px, y + h / 2, chip * 0.62, sc.dark ? 'rgba(42,22,8,0.70)' : 'rgba(255,248,236,0.85)');
+    if (got && !done) iconCheck(px + chip * 0.38, y + h / 2 - chip * 0.38, 20, '#8fe0a0');
+    cx -= chip;
+    if (q < n - 1) { iconChevron(cx - gap / 2, y + h / 2, 22, 'rgba(233,201,138,0.8)', -1); cx -= gap; }
+  }
+  if (!done && !gone) text(`صبره ${left}`, cx - 18, y + h / 2 + 1, 26, left <= 3 ? '#ffb39a' : '#e9d3a8', 'right', 'bold');
+  ctx.restore();
+}
 function finishAnim() { state.anim = null; }
 function tapFlask(f) {
   if (state.phase !== 'play' || state.out) return;
@@ -679,6 +766,7 @@ function afterChange(poured) {
     const s = isSealed(f, cap);
     if (s && state.sealedAt[k] < 0) {
       state.sealedAt[k] = state.t + delay; sfx.seal(delay); events.push({ type: 'seal', f: k });
+      if (poured) stepOrder(k, delay);
       if (poured && state.chain.j === k && state.chain.n >= 2) state.floats.push({ k, txt: `سكب متصل ×${state.chain.n}`, t: state.t + delay + tune.stopper_time, big: true }); // a chain that ends in a seal
       if (poured) state.bursts.push({ f: k, t: state.t + delay + tune.stopper_time * 0.8 }); // sparks when the stopper lands
     }
@@ -693,6 +781,7 @@ function afterChange(poured) {
     if (!open) { state.lockAt = -1; if (state.msg === 'انكسر الشمع: القارورة مفتوحة الآن') state.msg = null; } // QA m3
   }
   state.stuck = false; state.dead = false; state.out = false; state.short = false;
+  if (poured && !isSolved(state.st, cap)) checkPatience();
   if (isSolved(state.st, cap)) { state.celebrateAt = state.t + delay + 0.3; state.winAt = state.celebrateAt + 1.2; state.phase = 'won'; return; } // 1.2 s of the finished board before the panel
   if (state.limit && state.moves >= state.limit) { // L1: no pour left of the limit; undo gives pours back
     state.out = true; state.sel = -1; events.push({ type: 'out' });
@@ -801,6 +890,10 @@ function popUndo() {
   const u = state.undo.pop(); if (!u) return false;
   finishAnim(); state.st = u.st; state.moves = u.moves; state.sel = -1; state.hint = null; state.idle = 0;
   state.chain = { j: -1, n: 0 }; state.floats = []; // an undo ends the chain
+  if (state.order && u.order) { // and takes the order back with it (the customer comes back)
+    if (state.order.status === 'left' && u.order.status === 'open') state.msg = null;
+    state.order.stage = u.order.stage; state.order.status = u.order.status;
+  }
   state.hidden = u.hidden.map((a, i) => a.map((h, k) => h && !(state.seen[i] && state.seen[i][k]))); // R1: what was seen stays seen
   state.bursts = [];
   return true;
@@ -870,6 +963,7 @@ function finishLevel() {
     const better = !old || stars > old.stars || (stars === old.stars && state.moves < old.moves);
     if (better) bests[state.level] = { stars, moves: state.moves };
     state.best = bests[state.level]; store.set('best', bests);
+    if (state.order && state.order.status === 'served') { const sv = servedLevels(); if (!sv[state.level]) { sv[state.level] = 1; store.set('served', sv); } }
     if (state.level < LEVELS) store.set('unlocked', Math.max(unlocked(), state.level + 1));
     state.allDone = state.level >= LEVELS;
     state.soukDone = state.level % PER === 0 || state.allDone;
@@ -1686,11 +1780,12 @@ const scenes = {
       // the souk on this page: its name, its stars, and the arrows (Arabic pages turn leftwards)
       const first = page * PER + 1, last = Math.min(LEVELS, first + PER - 1), reached = lv >= first;
       text(`${sk0.city} · ${sk0.souk}`, W / 2, 786, 34, '#ffe2a6', 'center', 'bold');
-      text(reached ? `السوق ${page + 1} من ${PAGES} · النجوم ${starsIn(first, last)} من ${(last - first + 1) * 3}` : `السوق ${page + 1} من ${PAGES} · يفتح بعد المستوى ${first - 1}`,
+      const sv = servedIn(first, last);
+      text(reached ? `السوق ${page + 1} من ${PAGES} · النجوم ${starsIn(first, last)} من ${(last - first + 1) * 3}${sv ? ` · زبائن ${sv}` : ''}` : `السوق ${page + 1} من ${PAGES} · يفتح بعد المستوى ${first - 1}`,
         W / 2, 828, 28, '#e9d3a8', 'center', 'bold');
       drawButton(B.pgNext, '', (x, y, s, c) => iconChevron(x, y, s, c, -1), false, 0, page < PAGES - 1);
       drawButton(B.pgPrev, '', (x, y, s, c) => iconChevron(x, y, s, c, 1), false, 0, page > 0);
-      const bests = store.get('best', {});
+      const bests = store.get('best', {}), servedMap = servedLevels();
       for (let n = 0; n < PER && first + n <= LEVELS; n++) {
         const num = first + n, r = TILE(n), open = num <= lv, b = bests[num], now = num === lv && !b;
         ctx.fillStyle = 'rgba(0,0,0,0.3)'; rr(r.x + 1, r.y + 4, r.w, r.h, 16); ctx.fill();
@@ -1699,6 +1794,7 @@ const scenes = {
         if (open) {
           text(String(num), r.x + r.w / 2, r.y + 37, 36, '#ffe7b6', 'center', 'bold');
           for (let q = 0; q < 3; q++) drawStar(r.x + r.w / 2 + (1 - q) * 30, r.y + 77, 12, b && q < b.stars);
+          if (servedMap[num]) { ctx.fillStyle = '#24401f'; ctx.beginPath(); ctx.arc(r.x + r.w - 14, r.y + 15, 13, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#8fe0a0'; ctx.lineWidth = 2; ctx.stroke(); drawCustomer(r.x + r.w - 14, r.y + 15, 20, '#8fe0a0'); }
         } else iconLock(r.x + r.w / 2, r.y + r.h / 2, 52, 'rgba(201,150,62,0.55)');
       }
       for (let n = 0; n < PER && first + n <= LEVELS; n++) { // S2: a hard level says so on its tile (drawn last, over the gaps)
@@ -1795,6 +1891,7 @@ const scenes = {
       drawShop();
       drawHud();
       if (state.phase === 'deal') { text('يملأ العطّار القوارير...', W / 2, 640, 32, '#f6e3bd'); return; }
+      drawOrder();
       drawGuide();
       drawBanner();
       drawControls();
@@ -1837,7 +1934,8 @@ const scenes = {
         const pop = on ? (since < 0.12 ? 0.4 + 7 * since : since < 0.3 ? 1.25 - 1.4 * (since - 0.12) : 1) : 1;
         drawStar(W / 2 + (1 - k) * 104, y + 126, 40 * pop, on);
       }
-      text(state.limit ? `السكبات ${state.moves} من ${state.limit} · الهدف ${state.par}` : `السكبات ${state.moves} · الهدف ${state.par}`, W / 2, y + 198, 30, '#f6e3bd', 'center', 'bold');
+      const served = state.order ? state.order.status === 'served' ? ' · خُدم الزبون ✓' : ' · مشى الزبون' : '';
+      text((state.limit ? `السكبات ${state.moves} من ${state.limit} · الهدف ${state.par}` : `السكبات ${state.moves} · الهدف ${state.par}`) + served, W / 2, y + 198, 30, '#f6e3bd', 'center', 'bold');
       if (state.daily) text(`سلسلة الأيام: ${state.streak}${state.best ? ` · أفضل اليوم: ${countWord(state.best.moves)}` : ''}`, W / 2, y + 238, 28, '#ffe2a6', 'center', 'bold');
       else if (state.best) text(`أفضل نتيجة: ${countWord(state.best.moves)}${state.chainBest >= 2 ? ` · أطول سكب متصل ×${state.chainBest}` : ''}`, W / 2, y + 238, 28, '#e9d3a8');
       const why = state.hintUsed ? 'التلميح يحجب النجمة الثالثة' // T2: the gentler rule, said in numbers
