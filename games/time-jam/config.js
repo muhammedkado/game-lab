@@ -94,12 +94,18 @@ window.CONFIG = {
   // count, the deal's hash] (written by the offline proof, evidence/dealer-proof.txt). Only a
   // shortcut: the game deals that attempt and, when its hash matches, takes the measured trap count
   // instead of counting again on the phone; otherwise it counts, and scans from 0 if it no longer fits.
+  // Levels 2-5 are the exception: under the loose rule a trap count alone says little about how a level
+  // plays, so each of these four is a deal picked by hand from attempts 0-3999, inside its row's bands,
+  // for a steady ramp into level 6. The measure is a simulated player who always taps a free vehicle in
+  // the head rider's colour when there is one and any free vehicle otherwise (lost when the stops fill,
+  // 4,500 plays per deal); its win rate is the "greedy" figure beside each. A scan from 0 (another
+  // ?seed=, or changed values above) ends on the first deal in the band instead, with no such promise.
   deal_bookmarks: [
-    [5, 0, 'scf1cp'], // 1
-    [1, 0, '1pixka9'], // 2  (levels 2-5 rescanned 2026-12-07: no hard tier, the loose rule, the gentle bands)
-    [47, 1, 'wezlh1'], // 3
-    [380, 3, 'dv2oqu'], // 4
-    [55, 4, '1chp1vb'], // 5
+    [5, 0, 'scf1cp'], // 1     greedy 100%
+    [3052, 0, 'sz6qnb'], // 2  greedy 87% (a two-colour deal is either 100% or at most this)
+    [322, 1, 'wsvm84'], // 3   greedy 83%
+    [760, 2, '1tcq20d'], // 4  greedy 79%
+    [1042, 4, '16q3wrk'], // 5 greedy 75%; level 6, the first tight one, is about 52%
     [59, 14, '1qjourx'], // 6
     [6, 18, '8jsfjp'], // 7
     [11, 20, '1s88pzi'], // 8
