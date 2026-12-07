@@ -86,6 +86,10 @@ window.CONFIG = {
   solver_nodes: { value: 60000, min: 5000, max: 400000, step: 5000 }, // search budget per dealt level
   trap_nodes: { value: 30000, min: 5000, max: 200000, step: 5000 },   // search budget for counting one deal's traps
   deal_attempts: { value: 4000, min: 100, max: 8000, step: 100 },     // deals tried before the dealer keeps the nearest one
+  // The daily level ("تحدي اليوم"): the date picks one of these table rows (first, last), dealt tight and inside the
+  // row's own bands. Rows 8-12: 13-19 vehicles, four colours, covered ones, on some days the first garage.
+  daily_rows: [8, 12],
+  daily_slice: { value: 5, min: 1, max: 16, step: 1 },                // milliseconds of dealing per slice, between frames
   // For seed 1 and the values above, per level: [the attempt where its scan ends, that deal's trap
   // count, the deal's hash] (written by the offline proof, evidence/dealer-proof.txt). Only a
   // shortcut: the game deals that attempt and, when its hash matches, takes the measured trap count

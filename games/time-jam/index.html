@@ -20,7 +20,7 @@
 <body>
 <canvas id="game"></canvas>
 <script>if (document.fonts) [400, 700, 800].forEach(w => document.fonts.load(w + ' 32px Almarai', 'ابجد abc').catch(() => {}));</script>
-<script src="config.js?v=39d98bc4"></script>
+<script src="config.js?v=9828e26a"></script>
 <script src="ads.js?v=f5cecaa5"></script>
 <script src="assets/sfx-data.js?v=5a17edff"></script>
 <script src="assets/rider-anim.js?v=3a5e04d5"></script>
@@ -633,6 +633,7 @@ const LOG_KEY = 'gamelab:time-jam:log' + (OPEN_ALL ? ':open' : '');
 let playLog = { v: 1, levels: {} };
 try { const s = JSON.parse(localStorage.getItem(LOG_KEY)); if (s && s.levels && typeof s.levels === 'object') playLog = s; } catch (e) { /* no storage */ }
 function logRec(L) {
+  if (state && state.daily) return { attempts: 0, stuck: 0, undos: 0 }; // the daily is not one of the levels: a record nobody keeps
   const k = String(L);
   return playLog.levels[k] || (playLog.levels[k] = { attempts: 0, wins: 0, stuck: 0, firstTryWin: null, bestTime: null, undos: 0, extraGates: 0 });
 }
@@ -1546,8 +1547,8 @@ function tableRow(L) {
   const j = (L - 1) % SEASON_LEVELS + 1, st = CONFIG.season_start, a = Math.min(st[Math.min(s, st.length - 1)], T.length - 1);
   return clamp(a + Math.ceil(j * (T.length - a) / SEASON_LEVELS), 1, T.length);
 }
-function levelSpec(L) {
-  const T = CONFIG.level_table, r = T[tableRow(L) - 1];
+function levelSpec(L, row = tableRow(L)) { // the daily names its own row
+  const T = CONFIG.level_table, r = T[row - 1];
   const [n, colours, cols, rows, nBig, nHidden, nGar, stock, minDepth, maxDepth, trapLo, trapHi] = r;
   const plan = L === 1 ? 1 : L < tune.tight_from ? tune.plan_gates : tune.gates;
   return { L, cols, rows, n, colours, nBig, nHidden, nGar, stock, plan, minDepth, maxDepth, trapLo, trapHi, tier: tierOf(L), hard: tierOf(L) > 0 };
@@ -1790,7 +1791,9 @@ const countBits = (m, n) => { let k = 0; for (let i = 0; i < n; i++) if (bit(m, 
 // Traps: along the proven way out, the free (uncovered) taps after which the level can no longer be
 // won. More traps = more ways to go wrong = a harder level, measured, not guessed. A search that runs
 // out of budget counts as a trap; the count stops at tune.trap_nodes, or once it passes `cap`.
-function trapCount(lv, cap = Infinity) {
+function trapCount(lv, cap = Infinity) { const it = trapSteps(lv, cap); let r = it.next(); while (!r.done) r = it.next(); return r.value; }
+// The count itself, a search at a time: it yields after each one, so the daily's dealer can spread it between frames.
+function* trapSteps(lv, cap) {
   let S = { mask: fullMask(lv.taxis.length), gates: [], qi: 0 }, n = 0, spent = 0;
   const dead = new Set();
   for (const m of lv.solution) {
@@ -1801,6 +1804,7 @@ function trapCount(lv, cap = Infinity) {
       if (T.gates.length >= tune.gates) { n++; continue; }
       const r = solve(lv, 1500, T, dead); spent += r.nodes; if (!r.ok) n++;
       if (n > cap) return n;
+      yield;
     }
     S = applyTap(S, m, lv);
   }
@@ -1862,11 +1866,14 @@ function dealFresh(L, noBookmark) {
   if (!best) best = near; // never a dead end: the nearest solvable deal (the proof shows this never happens as shipped)
   if (!best) throw new Error('dealer found no solvable level ' + L);
   best.attempts = tried; best.candidates = found; best.tier = base.tier; best.hard = base.hard; best.outOfBand = outOfBand; best.fromBookmark = fromMark;
-  const cell = Math.min((AV.x1 - AV.x0) / best.cols, (AV.y1 - AV.y0) / best.rows, tune.cell_max);
-  best.geo = { cell, gx: (AV.x0 + AV.x1) / 2 - cell * best.cols / 2, gy: (AV.y0 + AV.y1) / 2 - cell * best.rows / 2 };
+  best.geo = lotGeo(best);
   best.dealMs = (clock.now() - t0) * 1000;
   events.push({ type: 'dealt', level: L, era: eraOf(L) + 1, taxis: best.taxis.length, big: best.taxis.filter(c => c.len === 3).length, garages: best.garages.length, stock: best.taxis.filter(c => c.garage >= 0).length, colours: best.colours, lot: best.cols + 'x' + best.rows, travellers: best.queue.length, depth: best.depth, attempts: tried, attempt: best.attempt, bookmark: fromMark, solverNodes: best.solverNodes, tier: base.tier, candidates: found, traps: best.traps, hidden: countBits(best.hidden, best.taxis.length), outOfBand, ms: Math.round(best.dealMs) });
   return best;
+}
+function lotGeo(lv) { // where a dealt lot sits on the screen: its cell size and top left corner
+  const cell = Math.min((AV.x1 - AV.x0) / lv.cols, (AV.y1 - AV.y0) / lv.rows, tune.cell_max);
+  return { cell, gx: (AV.x0 + AV.x1) / 2 - cell * lv.cols / 2, gy: (AV.y0 + AV.y1) / 2 - cell * lv.rows / 2 };
 }
 function dealOnce(L, sp) {
   const g = placeTaxis(sp); if (!g) return null;
@@ -1891,6 +1898,78 @@ function dealOnce(L, sp) {
   if (!res.ok) return null;
   lv.solution = res.path; lv.solverNodes = res.nodes;
   return lv;
+}
+
+// ---- The daily level: one board per calendar date, the same for every player ----------------------
+// The local date decides everything: its text seeds the deal and picks a row of the level table (config.js
+// daily_rows: harder than a new player's first eras, the tight rule on), its day number picks the era, so
+// the world changes from one day to the next. It is dealt like any level: inside its row's bands and kept
+// only once the solver has proved it. The scan runs in slices of a few milliseconds between frames
+// (dailyPump), never inside one, and hands the gameplay seed back as it found it. The result and the streak
+// live in a save of their own: the 200 levels' stars, progress and play log never hear of the daily.
+const DAILY_KEY = 'gamelab:time-jam:daily' + (OPEN_ALL ? ':open' : '');
+// last: the day number of the last daily won; stars: the best stars of that day; n: the streak that win
+// made; best: the longest streak; lost: a streak a missed day ended, kept until the next win so the menu says so.
+let dailySave = { last: 0, stars: 0, n: 0, best: 0, lost: 0 };
+try { const s = JSON.parse(localStorage.getItem(DAILY_KEY)); if (s && typeof s === 'object') dailySave = Object.assign(dailySave, s); } catch (e) { /* no storage */ }
+function dailyPersist() { try { localStorage.setItem(DAILY_KEY, JSON.stringify(dailySave)); } catch (e) { /* no storage */ } }
+const nowDate = () => (window.GAME_DATE ? window.GAME_DATE() : new Date()); // a check may inject one
+const dateText = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dayNumber = d => Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5); // local calendar days: yesterday is day - 1
+const daysWord = n => n === 1 ? 'يوم واحد' : n === 2 ? 'يومان' : n >= 3 && n <= 10 ? `${n} أيام` : `${n} يوماً`;
+function textHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h | 0; }
+let DAILY = null; // today's daily: its date, day number, era, the level number that stands for that era, its spec, the scan so far, and lv once dealt (done)
+/** Reads the date again. A new day gets a new daily, and a streak that missed a day ends here, where the menu can say so. */
+function dailySync() {
+  const d = nowDate(), date = dateText(d), day = dayNumber(d);
+  if (DAILY && DAILY.date === date) return;
+  const [lo, hi] = CONFIG.daily_rows, base = textHash(date), row = lo + (base >>> 0) % (hi - lo + 1);
+  const era = (day * 7) % ERAS.length, level = lvAt(Math.floor(era / EPS), era % EPS, 0); // that era's first level in seasons 1-3, so every era lookup works as it is
+  DAILY = { date, day, era, level, base, row, attempt: 0, near: null, nearD: 1e9, scan: null, done: false, lv: null, ms: 0, slices: 0, maxSlice: 0,
+    spec: { ...levelSpec(level, row), plan: tune.gates, tier: 0, hard: false } };
+  if (dailySave.n > 0 && dailySave.last < day - 1) { // a day was missed: the streak is over, and the menu shows what it was
+    dailySave.lost = dailySave.n; dailySave.n = 0; dailyPersist(); events.push({ type: 'streak-lost', was: dailySave.lost });
+  }
+  dailyPump();
+}
+/** The day's scan, a step at a time: one deal, then its traps search by search. It ends on the first deal inside
+ *  the row's bands (or, as the levels' dealer, on the nearest solvable one), so slicing never changes the board. */
+function* dailyScan(D) {
+  const sp = D.spec;
+  for (; D.attempt < tune.deal_attempts; D.attempt++) {
+    const keep = seed; seed = seedFor(D.base, D.level, D.attempt);
+    const lv = dealOnce(D.level, sp); seed = keep; // the gameplay seed goes back as it was
+    yield;
+    if (!lv) continue;
+    lv.traps = yield* trapSteps(lv, sp.trapHi); lv.attempt = D.attempt;
+    const off = trapsOff(lv, sp);
+    if (!off) return lv;
+    if (off < D.nearD) { D.nearD = off; D.near = lv; }
+  }
+  return D.near;
+}
+/** One slice: steps of the scan until ms milliseconds are spent. True once there is nothing left to do. */
+function dailyWork(ms) {
+  const D = DAILY, t0 = performance.now();
+  D.scan = D.scan || dailyScan(D);
+  while (!D.done && performance.now() - t0 < ms) {
+    const r = D.scan.next(); if (!r.done) continue;
+    D.done = true; D.lv = r.value; // null: no solvable deal at all (never seen): the menu's entry stays shut
+    if (D.lv) { D.lv.tier = 0; D.lv.hard = false; D.lv.geo = lotGeo(D.lv); }
+  }
+  const took = performance.now() - t0; D.ms += took; D.slices++; D.maxSlice = Math.max(D.maxSlice, took);
+  if (D.done && D.lv) events.push({ type: 'daily-dealt', date: D.date, era: D.era + 1, row: D.row, taxis: D.lv.taxis.length, traps: D.lv.traps, attempt: D.lv.attempt, hash: dealHash(D.lv), ms: Math.round(D.ms), slices: D.slices, maxSlice: Math.round(D.maxSlice) });
+  return D.done;
+}
+let dailyTimer = 0;
+function dailyPump() { // a slice now and then, each in a task of its own, until today's board is dealt
+  clearTimeout(dailyTimer);
+  if (!dailyWork(tune.daily_slice)) dailyTimer = setTimeout(dailyPump, 0);
+}
+/** Today's daily and the streak, as the menu shows them. */
+function dailyStatus() {
+  const D = DAILY;
+  return { ready: !!D.lv, shut: D.done && !D.lv, won: dailySave.last === D.day, stars: dailySave.last === D.day ? dailySave.stars : 0, streak: dailySave.n, best: dailySave.best, lost: dailySave.lost };
 }
 
 // ---- Paths: every trip is a curve, built once when it starts and sampled every 3 px -------------
@@ -2025,11 +2104,11 @@ function reset() { // ?level=N starts on that level (a tester's shortcut, like ?
   const want = Math.floor(Number(params.get('level')) || 0);
   startLevel(want >= 1 ? Math.min(want, tune.levels) : nextLevel());
 }
-function startLevel(L, again) {
+function startLevel(L, again, lv = dealLevel(L)) { // the daily brings its own deal
   requestEra(eraOf(L));
-  const lv = dealLevel(L), n = lv.taxis.length;
+  const n = lv.taxis.length;
   state = {
-    t: 0, score: totalStars(), gained: '', level: L, lv,
+    t: 0, score: totalStars(), gained: '', level: L, lv, daily: null,
     S: { mask: fullMask(n), gates: [], qi: 0 },
     hist: [], undos: tune.undos, undosUsed: 0, pending: '', stars: 0,
     vc: [], tr: [], moves: [], qv: 0, lastBoard: -9, gateFree: [], busyUntil: 0,
@@ -2052,6 +2131,13 @@ function startLevel(L, again) {
   state.cursor = want ? want.id : 0; // the keyboard cursor starts where the hint points
   state.hint = want ? want.id : -1;
   bgKey = '';
+}
+/** The daily, played like any level in the era of its day (again: the board in play, even past midnight). */
+function startDaily(again) {
+  const D = again ? state.daily : DAILY, vs = viewSeason;
+  startLevel(D.level, again, D.lv); state.daily = D;
+  viewSeason = vs; // the menu stays on the player's own season
+  if (!again) { scene = 'play'; sfx.ui(); events.push({ type: 'daily-start', date: D.date, era: D.era + 1 }); }
 }
 // Rebuild the picture from the rules state at once (start, undo, restart).
 function settle() {
@@ -2251,7 +2337,7 @@ function askUndos() {
   });
 }
 /** Stuck on the same level again and again: move on to the next one (no stars for this one). */
-function canSkip() { const L = state.level; return tune.skip_after > 0 && (FAILS[L] || 0) >= tune.skip_after && L < tune.levels; }
+function canSkip() { const L = state.level; return !state.daily && tune.skip_after > 0 && (FAILS[L] || 0) >= tune.skip_after && L < tune.levels; }
 function askSkip() {
   if (!canSkip() || Ads.busy) return;
   const lv = state.lv, L = state.level;
@@ -2327,12 +2413,31 @@ function doUndo() {
   state.pending = ''; state.hintId = -1; settle(); sfx.undo(); events.push({ type: 'undo' });
   scene = 'play'; return true;
 }
-function doRestart() { const L = state.level; startLevel(L, true); state.tapped = true; state.hint = -1; scene = 'play'; sfx.ui(); events.push({ type: 'restart', level: L }); }
+function doRestart() { const L = state.level; if (state.daily) startDaily(true); else startLevel(L, true); state.tapped = true; state.hint = -1; scene = 'play'; sfx.ui(); events.push({ type: 'restart', level: L }); }
 function finishLevel() {
   const L = state.level;
   let stars = state.undosUsed === 0 ? 3 : state.undosUsed <= 2 ? 2 : 1;
   if (state.angryHit) stars = Math.max(1, stars - 1); // the line lost its patience: one star less, never a loss
-  state.stars = stars; state.prevBest = save.stars[L - 1] || 0;
+  state.stars = stars;
+  if (state.daily) dailyWin(stars); else levelWin(L, stars);
+  state.won = true; scene = 'results'; sfx.win();
+  for (let k = 0; k < 40; k++) spawn(0, W / 2, 470, (rng() - 0.5) * 700, -rng() * 600 - 100, 5 + rng() * 6, 1.6, PAL[k % 5].base, 700, false);
+  events.push({ type: 'win', level: L, stars, angry: state.angryHit, daily: !!state.daily });
+}
+/** The daily's win goes to its own save. It counts for the day the board was dealt, once: the streak grows when
+ *  the day before was won too, and starts again at one day otherwise. */
+function dailyWin(stars) {
+  const D = state.daily, S = dailySave, first = S.last < D.day;
+  state.prevBest = S.last === D.day ? S.stars : 0; state.mos = null;
+  if (first) { S.n = S.last === D.day - 1 ? S.n + 1 : 1; S.last = D.day; S.stars = 0; S.lost = 0; S.best = Math.max(S.best, S.n); }
+  if (S.last === D.day) S.stars = Math.max(S.stars, stars);
+  dailyPersist();
+  state.streak = S.n; state.streakUp = first;
+  events.push({ type: 'daily-win', date: D.date, stars, streak: S.n, first });
+}
+/** A level of the 200: its stars, the way on, its piece of the mosaic and its line in the play log. */
+function levelWin(L, stars) {
+  state.prevBest = save.stars[L - 1] || 0;
   save.stars[L - 1] = Math.max(state.prevBest, stars);
   save.unlocked = Math.max(save.unlocked || 1, Math.min(tune.levels, L + 1));
   if (L >= tune.levels) save.done = true;
@@ -2349,10 +2454,8 @@ function finishLevel() {
   const secs = Math.round(state.t * 10) / 10; if (r.bestTime == null || secs < r.bestTime) r.bestTime = secs;
   logSave();
   FAILS[L] = 0; Ads.noteWin();
-  state.won = true; scene = 'results'; sfx.win();
-  for (let k = 0; k < 40; k++) spawn(0, W / 2, 470, (rng() - 0.5) * 700, -rng() * 600 - 100, 5 + rng() * 6, 1.6, PAL[k % 5].base, 700, false);
-  events.push({ type: 'win', level: L, stars, angry: state.angryHit });
 }
+const leavePlay = () => { if (state.daily) { scene = 'title'; sfx.ui(); } else openEra(eraNow()); }; // the daily goes back to the menu, a level to its era's screen
 function openEra(e, s = viewSeason) {
   uiEra = e; uiSeason = viewSeason = s; requestEra(e);
   const L = nextLevel(); eraSel = chapOf(L) === s * EPS + e % EPS ? (L - 1) % ERA_LEVELS : 0; scene = 'era'; sfx.ui();
@@ -2899,7 +3002,7 @@ function drawPlay() {
   drawFloats();
   drawHud();
   // first-level hand, the level banner, the red "صعبة جداً" warning
-  if (state.hint >= 0 && !state.tapped && lv.L === 1 && !state.warn) {
+  if (state.hint >= 0 && !state.tapped && lv.L === 1 && !state.daily && !state.warn) {
     const q = gridGeom(state.hint), k = Math.sin(t * 5) * 10;
     drawHand(q.cx + 18 + k * 0.5, q.cy + 16 + k, -0.45);
   }
@@ -2949,6 +3052,7 @@ const TIPS = {
 };
 const SEASON_TIPS = ['زحمة جديدة: اقرأ الطابور قبل أن تضغط', 'صعبة: لا تشغل موقفاً بلون لا يُطلب', 'انظر بعيداً في الطابور', 'صعبة: رتّب من يخرج أولاً', 'آخر العصر: كل ضغطة مهمة'];
 function tipFor(L) { // seasons after the first say what is new, then fall back on a tip by the level's place in its era
+  if (state.daily) return dailySave.lost ? 'انقطعت السلسلة: اربح اليوم لتبدأ من جديد' : state.lv.garages.length ? `${ERAS[eraOf(L)].garageName}: يخرج ما فيها حين تفرغ الخانتان أمامها` : 'تحدي اليوم: لوحة واحدة لكل اللاعبين';
   if (TIPS[L]) return TIPS[L];
   const k = (L - 1) % ERA_LEVELS, E = ERAS[eraOf(L)];
   if ((L - 1) % SEASON_LEVELS === 0) return `الموسم ${seasonOf(L) + 1}: ${worldNow().name}، والزحمة أصعب`;
@@ -3056,6 +3160,7 @@ function angerMark(x, y, s) { // a drawn red cross-vein: a rider who has lost pa
   for (const [a, b] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { ctx.beginPath(); ctx.arc(x + a * s * 0.62, y + b * s * 0.62, s * 0.5, Math.atan2(-b, -a) - 0.9, Math.atan2(-b, -a) + 0.9); ctx.stroke(); }
   ctx.restore();
 }
+const levelName = () => state.daily ? 'تحدي اليوم' : `المرحلة ${state.lv.L}`;
 function drawHud() {
   const lv = state.lv, b = BTN;
   glassButton(...b.mute); drawIcon(muted ? 'mute' : 'sound', b.mute[0] + 38, b.mute[1] + 36, 44, '#f4f8ff');
@@ -3080,7 +3185,7 @@ function drawHud() {
   ctx.fillStyle = 'rgba(8,10,24,0.72)'; rrect(226, 8, 296, 98, 22); ctx.fill();
   ctx.strokeStyle = `rgba(${accent()},0.45)`; ctx.lineWidth = 1.5; ctx.stroke();
   if (tune.patience === 1) { // the line has patience: green when calm, amber, then red when the riders are cross
-    text(`المرحلة ${lv.L}`, lv.tier === 2 ? 450 : lv.tier ? 440 : 374, 32, lv.tier === 2 ? 28 : 32, '#ffffff');
+    text(levelName(), lv.tier === 2 ? 450 : lv.tier ? 440 : 374, 32, lv.tier === 2 ? 28 : 32, '#ffffff');
     if (lv.tier === 1) hardPill(290, 32, 0.9); else if (lv.tier === 2) veryHardPill(304, 32, 0.8);
     text(`مسافرون ينتظرون: ${lv.queue.length - state.qv}`, 374, 64, 24, '#dbe6f4', 'center', 700);
     const a = state.anger, x0 = 266, bw = 236;
@@ -3090,7 +3195,7 @@ function drawHud() {
     return;
   }
   // a calm game: the level, and a bar that fills as the line empties (nothing runs out, nothing is lost by waiting)
-  text(`المرحلة ${lv.L}`, lv.tier === 2 ? 450 : lv.tier ? 440 : 374, 40, lv.tier === 2 ? 30 : 36, '#ffffff');
+  text(levelName(), lv.tier === 2 ? 450 : lv.tier ? 440 : 374, 40, lv.tier === 2 ? 30 : 36, '#ffffff');
   if (lv.tier === 1) hardPill(290, 40, 0.9); else if (lv.tier === 2) veryHardPill(304, 40, 0.8);
   const Q = lv.queue.length, u = Q ? clamp(state.qv / Q, 0, 1) : 0, x0 = 248, bw = 252;
   state.barU = state.barU == null ? u : state.barU + (u - state.barU) * 0.12; // it glides, never jumps
@@ -3305,13 +3410,33 @@ function drawResultMosaic(M, u) {
   else if (mosDone(ch) && !pouring) text('لوحة هذا العصر مكتملة', W / 2, y + h + 36, 24, '#cfdcf0', 'center', 700);
   else textFit(`لوحة ${ERAS[eraOf(state.level)].name}: ${pouring ? n - 1 : n} من ${ERA_LEVELS}`, W / 2, y + h + 36, 24, 520, '#cfdcf0', 'center', 700);
 }
+/** A drawn calendar page with the streak, in days, written on it: the daily's mark on the menu and on its win screen. */
+function dayBadge(x, y, s, n) {
+  const x0 = x - s * 0.42, y0 = y - s * 0.4, w = s * 0.84, r = s * 0.13;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(x0 + 2, y0 + 4, w, w, r); ctx.fill();
+  ctx.fillStyle = '#fff6dc'; rrect(x0, y0, w, w, r); ctx.fill();
+  ctx.save(); ctx.clip(); ctx.fillStyle = '#e0245e'; ctx.fillRect(x0, y0, w, w * 0.27); ctx.restore();
+  ctx.strokeStyle = '#3a2410'; ctx.lineWidth = Math.max(2, s * 0.04); rrect(x0, y0, w, w, r); ctx.stroke();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(2.5, s * 0.06); ctx.lineCap = 'round'; // the two rings
+  ctx.beginPath(); for (const a of [-0.2, 0.2]) { ctx.moveTo(x + a * s, y0 - s * 0.05); ctx.lineTo(x + a * s, y0 + s * 0.1); } ctx.stroke();
+  if (n > 0) text(String(n), x, y + s * 0.16, s * (n > 99 ? 0.3 : 0.42), '#3a2410', 'center', 800);
+}
+/** The daily's win screen: where a level shows its mosaic, the streak on its calendar page; the streak line sits under the stars. */
+function drawResultDaily(u) {
+  if (!RES.mos) return;
+  const cx = W / 2, cy = RES.mos[1] + 150, pop = state.streakUp ? 1 + 0.12 * Math.sin(clamp(u / 0.5, 0, 1) * Math.PI) : 1;
+  dayBadge(cx, cy, 250 * pop, state.streakUp && u < 0 ? state.streak - 1 : state.streak); // a first win of the day: the number turns over once the stars are in
+  text(state.streakUp ? (state.streak > 1 ? 'يوم جديد في سلسلتك' : 'بدأت سلسلة أيام جديدة') : 'ربحت تحدي هذا اليوم من قبل', cx, cy + 172, 27, '#ffffff', 'center', 800);
+  text('غداً لوحة جديدة، واحدة لكل اللاعبين', cx, cy + 214, 24, '#cfdcf0', 'center', 700);
+}
 /** The win: the stars flying up into their places one after another, the chapter's mosaic taking its piece, and one big button. */
 function drawResults() {
   drawPlay();
   panel(RES.y0, RES.h);
-  const L = state.level, last = L >= tune.levels, seasonEnd = !last && L % SEASON_LEVELS === 0, eraEnd = !last && L % ERA_LEVELS === 0, t = state.t, sr = RES.star[1], sk = sr / 50;
-  textFit(last ? 'أنهيت كل المواسم!' : seasonEnd ? `أنهيت الموسم ${seasonOf(L) + 1}!` : eraEnd ? `أنهيت ${ERAS[eraOf(L)].name}!` : 'أحسنت!', W / 2, RES.title, RES.size, MOS ? 368 : 420, '#7ef0b0', 'center', 800);
-  if (RES.mos && state.mos) drawResultMosaic(state.mos, t - state.winT - MOS_T0);
+  const L = state.level, D = state.daily, last = !D && L >= tune.levels, on = !D && !last, seasonEnd = on && L % SEASON_LEVELS === 0, eraEnd = on && L % ERA_LEVELS === 0, t = state.t, sr = RES.star[1], sk = sr / 50; // on: a level with a next one
+  textFit(D ? 'أنهيت تحدي اليوم!' : last ? 'أنهيت كل المواسم!' : seasonEnd ? `أنهيت الموسم ${seasonOf(L) + 1}!` : eraEnd ? `أنهيت ${ERAS[eraOf(L)].name}!` : 'أحسنت!', W / 2, RES.title, RES.size, MOS ? 368 : 420, '#7ef0b0', 'center', 800);
+  if (D) drawResultDaily(t - state.winT - MOS_T0);
+  else if (RES.mos && state.mos) drawResultMosaic(state.mos, t - state.winT - MOS_T0);
   for (let k = 0; k < 3; k++) { const [x, y] = RES_STAR(k); drawStar(x, y, sr, false); } // the three places
   for (let k = 0; k < state.stars; k++) {
     const [tx, ty] = RES_STAR(k), fly = 0.4, u = clamp((t - (starLandT(k) - fly)) / fly, 0, 1); if (u <= 0) continue;
@@ -3328,16 +3453,17 @@ function drawResults() {
     ctx.globalAlpha = 1;
   }
   const done = t > starLandT(2) + 0.1, best = state.stars > state.prevBest;
-  if (last) text(`مجموع النجوم: ${totalStars()} من ${tune.levels * 3}`, W / 2, RES.line, 30, '#ffd34d');
+  if (D) text(`سلسلة الأيام: ${daysWord(state.streak)} · الأفضل: ${daysWord(dailySave.best)}`, W / 2, RES.line, 28, '#ffd34d');
+  else if (last) text(`مجموع النجوم: ${totalStars()} من ${tune.levels * 3}`, W / 2, RES.line, 30, '#ffd34d');
   else if (seasonEnd) text(`نجوم الموسم: ${seasonStars(seasonOf(L))} من ${SEASON_LEVELS * 3}`, W / 2, RES.line, 30, '#ffd34d');
   else if (best && done) text('أفضل نتيجة جديدة!', W / 2, RES.line, 30, '#ffd34d');
   if (state.angryHit) text('غضب المسافرون من التأخير: نجمة أقل', W / 2, RES.line, 26, '#ff8a9a', 'center', 700);
   { // the way on breathes a little
     const b = RES_BTNS.next, k = 1 + 0.016 * Math.sin(gt * 3.2), cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2;
     ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k); ctx.translate(-cx, -cy);
-    bigButton(...b, last ? 'القائمة' : seasonEnd ? `إلى الموسم ${seasonOf(L) + 2}` : eraEnd ? 'العصر التالي' : 'التالي', eraEnd ? 'gold' : 'primary');
-    if (!last && tierOf(L + 1) === 1) hardPill(b[0] + b[2] - 64, b[1], 1); // the next one is hard
-    else if (!last && tierOf(L + 1) === 2) veryHardPill(b[0] + b[2] - 84, b[1], 1);
+    bigButton(...b, !on ? 'القائمة' : seasonEnd ? `إلى الموسم ${seasonOf(L) + 2}` : eraEnd ? 'العصر التالي' : 'التالي', eraEnd ? 'gold' : 'primary');
+    if (on && tierOf(L + 1) === 1) hardPill(b[0] + b[2] - 64, b[1], 1); // the next one is hard
+    else if (on && tierOf(L + 1) === 2) veryHardPill(b[0] + b[2] - 84, b[1], 1);
     ctx.restore();
   }
   glassButton(...RES_BTNS.again); drawIcon('restart', RES_BTNS.again[0] + 38, RES_BTNS.again[1] + 36, 44, '#f4f8ff');
@@ -3346,7 +3472,7 @@ function drawResults() {
 
 
 // ---- Title: the name, continue, the era timeline -------------------------------------------------
-const TITLE_BTNS = { start: [150, 282, 420, 104], home: [56, 12, 76, 72], mute: [630, 12, 76, 72], stats: [430, 12, 186, 72] };
+const TITLE_BTNS = { start: [306, 282, 358, 104], daily: [56, 282, 234, 104], home: [56, 12, 76, 72], mute: [630, 12, 76, 72], stats: [430, 12, 186, 72] };
 const HAS_HOME = location.protocol.startsWith('http'); // the website has a way back to its games; the app has not
 const albumBtn = () => HAS_HOME ? [142, 12, 164, 72] : [56, 12, 190, 72];
 const eraRow = e => [40, 474 + e * 126, 640, 116];
@@ -3427,6 +3553,24 @@ function eraCard(e, vs, on, hot) {
   if (s >= full) { tagPill(x + 12, y + 10, 'مكتمل', '#1f9d63', '#ffffff'); }
   else if (hot) tagPill(x + 12, y + 10, 'تابع من هنا', '#ffd34d', '#2a1c00');
 }
+/** The daily on the menu: its calendar page with the streak, and under its name today's state: still to play, won,
+ *  or a streak a missed day has just ended. */
+function dailyTile() {
+  const b = TITLE_BTNS.daily, [x, y, w] = b, st = dailyStatus();
+  glassButton(...b, !st.shut, !st.won && !st.shut); // gold while today's is still to play
+  dayBadge(x + w - 40, y + 40, 62, st.streak);
+  textFit('تحدي اليوم', x + w - 76, y + 38, 28, w - 90, '#ffffff', 'right', 800);
+  const [line, col] = st.shut ? ['غير متاح اليوم', '#929db2'] : dailyWant ? ['جارٍ التحضير…', '#ffffff'] : st.won ? [`ربحته · السلسلة ${daysWord(st.streak)}`, '#7ef0b0']
+    : st.lost ? [`انقطعت سلسلة ${daysWord(st.lost)}`, '#ff8a9a'] : st.streak ? [`السلسلة: ${daysWord(st.streak)}`, '#ffe2a8'] : ['ابدأ سلسلة أيام', '#cfdcf0'];
+  textFit(line, x + w / 2, y + 82, 23, w - 22, col, 'center', 700);
+}
+let dailyWant = false; // the entry was pressed while today's board was still being dealt: it starts the moment it is ready
+function askDaily() {
+  dailySync(); // a menu left open past midnight deals the new day's board first
+  const st = dailyStatus();
+  if (st.shut) { sfx.blocked(); return; }
+  if (st.ready) startDaily(); else { dailyWant = true; sfx.ui(); }
+}
 function drawTitle() {
   drawBackground('title', null, -1);
   const gl = ctx.createRadialGradient(W / 2, 170, 20, W / 2, 170, 330);
@@ -3441,6 +3585,7 @@ function drawTitle() {
     bigButton(...b, save.done ? 'العب من جديد' : L > 1 ? `تابع: المرحلة ${L}` : 'اضغط للبدء', 'primary');
     ctx.restore();
   }
+  dailyTile();
   // the timeline: oldest era at the top, a road of time down the right edge
   ctx.fillStyle = 'rgba(10,8,30,0.6)'; rrect(28, 398, 664, 712, 26); ctx.fill();
   ctx.strokeStyle = 'rgba(255,214,150,0.45)'; ctx.lineWidth = 2; ctx.stroke();
@@ -3896,7 +4041,7 @@ function playInput() {
     if (go && state.t > 0.3) { state.warn = 0; state.t = 0; state.bannerT = 0; events.push({ type: 'warn-done', level: state.level }); }
     return;
   }
-  if (pressed('Escape')) { openEra(eraNow()); return; }
+  if (pressed('Escape')) { leavePlay(); return; }
   if (pressed('KeyU')) doUndo();
   if (pressed('KeyR')) { doRestart(); return; }
   if (pressed('KeyH')) askHint();
@@ -3912,7 +4057,7 @@ function playInput() {
   let p;
   while ((p = takeTap())) {
     if (inRect(p, ...BTN.mute)) { setMuted(!muted); continue; }
-    if (inRect(p, ...BTN.menu)) { openEra(eraNow()); return; }
+    if (inRect(p, ...BTN.menu)) { leavePlay(); return; }
     if (inRect(p, ...BTN.undo)) { doUndo(); continue; }
     if (inRect(p, ...BTN.restart)) { doRestart(); return; }
     if (inRect(p, ...BTN.hint)) { askHint(); continue; }
@@ -3929,7 +4074,9 @@ const scenes = {
   },
   title: {
     update() {
+      if (dailyWant) { taps = []; if (DAILY.done) { dailyWant = false; if (DAILY.lv) startDaily(); } return; }
       if (pressed('Enter') || pressed('Space')) { playLevel(save.done ? 1 : nextLevel()); return; }
+      if (pressed('KeyD')) { askDaily(); return; }
       if (pressed('KeyL')) { scene = 'stats'; statsEra = placeOf(nextLevel()); viewSeason = seasonOf(nextLevel()); statsClearT = -9; sfx.ui(); return; }
       if (MOS && pressed('KeyA')) { openAlbum(); return; }
       if (pressed('ArrowRight')) stepSeason(-1); // right to left: the earlier season is on the right
@@ -3941,6 +4088,7 @@ const scenes = {
         if (MOS && inRect(p, ...albumBtn())) { openAlbum(); return; }
         if (inRect(p, ...TITLE_BTNS.stats)) { scene = 'stats'; statsEra = placeOf(nextLevel()); viewSeason = seasonOf(nextLevel()); statsClearT = -9; sfx.ui(); return; }
         if (inRect(p, ...TITLE_BTNS.start)) { playLevel(save.done ? 1 : nextLevel()); return; }
+        if (inRect(p, ...TITLE_BTNS.daily)) { askDaily(); return; }
         if (inRect(p, ...SEASON_BTNS.prev)) { stepSeason(-1); continue; }
         if (inRect(p, ...SEASON_BTNS.next)) { stepSeason(1); continue; }
         for (let e = 0; e < EPS; e++) if (inRect(p, ...eraRow(e))) {
@@ -4038,7 +4186,7 @@ const scenes = {
         if (state.pending === 'win') { state.winT = state.t; finishLevel(); }
         else {
           scene = 'over'; sfx.stuck(); events.push({ type: 'stuck', level: state.level, offer: canTakeExtra() }); state.gained = 'عالق';
-          FAILS[state.level] = (FAILS[state.level] || 0) + 1;
+          if (!state.daily) FAILS[state.level] = (FAILS[state.level] || 0) + 1;
           const r = logRec(state.level); r.stuck++; logSave();
         }
       }
@@ -4053,7 +4201,7 @@ const scenes = {
         if (pressed('KeyR')) { doRestart(); return; }
         if (pressed('KeyU')) { stuckUndo(); return; }
         if (pressed('KeyN') && canSkip()) { askSkip(); return; }
-        if (pressed('Escape')) { openEra(eraNow()); return; }
+        if (pressed('Escape')) { leavePlay(); return; }
         let p; const B = offerBtns();
         while ((p = takeTap())) {
           if (inRect(p, ...B.extra)) { askExtra(); return; }
@@ -4066,7 +4214,7 @@ const scenes = {
       if (pressed('KeyR') || pressed('Enter') || pressed('Space')) { doRestart(); return; }
       if (pressed('KeyU')) { stuckUndo(); return; }
       if (pressed('KeyN') && canSkip()) { askSkip(); return; }
-      if (pressed('Escape')) { openEra(eraNow()); return; }
+      if (pressed('Escape')) { leavePlay(); return; }
       let p; const B = overBtns();
       while ((p = takeTap())) {
         if (inRect(p, ...B.restart)) { doRestart(); return; }
@@ -4082,20 +4230,20 @@ const scenes = {
       const M = RES.mos && state.mos && state.mos.fresh ? state.mos : null, mu = state.t - state.winT - MOS_T0, mEnd = MOS_POUR + MOS_FALL;
       if (M && mu > 0 && mu < mEnd) { const n = Math.floor(mu * 19); if (n !== state.mosTick) { state.mosTick = n; sfx.tile(mu / mEnd, n); } } // the tiles land: a soft run of ticks
       if (M && !state.mosEnd && mu >= mEnd) { state.mosEnd = true; if (M.whole) sfx.mosaic(); else sfx.piece(); }
-      if (!state.prefetched && state.t - state.winT > (M ? MOS_T0 + mEnd + 0.4 : 1.3) && state.level < tune.levels) { state.prefetched = true; dealLevel(state.level + 1); } // dealt while the win screen rests (a pour is never interrupted by it)
+      if (!state.prefetched && state.t - state.winT > (M ? MOS_T0 + mEnd + 0.4 : 1.3) && state.level < tune.levels && !state.daily) { state.prefetched = true; dealLevel(state.level + 1); } // dealt while the win screen rests (a pour is never interrupted by it)
       for (let k = state.starsIn || 0; k < state.stars && state.t >= starLandT(k); k++) { // a star reaches its place: its own note (the sparks are drawn with it)
         state.starsIn = k + 1; sfx.star(k);
       }
       const L = state.level, go = () => {
-        if (L >= tune.levels) { scene = 'title'; sfx.ui(); }
+        if (state.daily || L >= tune.levels) { scene = 'title'; sfx.ui(); } // the daily has no next level, and never an ad after it
         else if (eraOf(L + 1) !== eraOf(L)) openUnlock(eraOf(L + 1), L + 1);
         else { startLevel(L + 1); scene = 'play'; sfx.ui(); }
       };
       // a short ad between levels: only here, after a win, and only when the rules in ads.js say it is due
-      const next = () => { const lv = state.lv; if (L < tune.levels && Ads.interstitialDue(L, eraOf(L + 1) !== eraOf(L))) Ads.interstitial('between_levels').then(() => { if (state.lv === lv && scene === 'results') go(); }); else go(); };
+      const next = () => { const lv = state.lv; if (!state.daily && L < tune.levels && Ads.interstitialDue(L, eraOf(L + 1) !== eraOf(L))) Ads.interstitial('between_levels').then(() => { if (state.lv === lv && scene === 'results') go(); }); else go(); };
       if (pressed('Enter') || pressed('Space')) { next(); return; }
       if (pressed('KeyR')) { doRestart(); return; }
-      if (pressed('Escape')) { openEra(eraNow()); return; }
+      if (pressed('Escape')) { leavePlay(); return; }
       let p;
       while ((p = takeTap())) {
         if (inRect(p, ...RES_BTNS.next)) { next(); return; }
@@ -4145,7 +4293,7 @@ function drawFrame() {
   // last 60 Hz step: on a 90 or 120 Hz screen every frame differs, and a late frame never stutters.
   const live = state && (scene === 'play' || scene === 'over' || scene === 'results'), t0 = live ? state.t : 0, g0 = gt;
   // a soft cut between screens: the new one fades in from the dark (back from a stuck screen it is the same lot: no fade)
-  if (scene !== shownScene) { fadeOn = FADES[scene] && !(shownScene === 'over' && scene === 'play'); shownScene = scene; sceneT = clock.now(); }
+  if (scene !== shownScene) { fadeOn = FADES[scene] && !(shownScene === 'over' && scene === 'play'); shownScene = scene; sceneT = clock.now(); if (scene === 'title') dailySync(); }
   if (live) state.t = t0 + LEAD;
   gt = g0 + LEAD;
   scenes[scene].draw();
@@ -4182,6 +4330,8 @@ window.game = {
   requestEra(bootEra);
 }
 reset();
+dailySync(); // today's daily starts dealing now, in slices, while the art loads
+setInterval(() => { if (scene === 'title') dailySync(); }, 60000); // a menu left open sees midnight pass
 scene = params.get('scene') || 'title';
 if (!scenes[scene]) scene = 'title';
 if (scene === 'era') { uiEra = eraOf(state.level); uiSeason = viewSeason = seasonOf(state.level); }
