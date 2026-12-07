@@ -7,33 +7,33 @@
 # the traditional set is an image-to-image variant of it (robes, bare heads). On 2026-11-24 both sets were
 # redrawn facing the viewer (the line now stands above the stops): image-to-image from the back-view sheets,
 # Seedream 4.7 (4.0 is no longer offered), cut out with Dreamina; full sheets in design/sky-taxi-art/riders_*front-full.png.
-- path: assets/bg-1.jpg
+- path: assets/bg-1.webp
   origin: ai
-  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920"
+  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.0"
   date: 2026-11-23
   ships: true
-- path: assets/bg-2.jpg
+- path: assets/bg-2.webp
   origin: ai
-  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920"
+  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.0"
   date: 2026-11-23
   ships: true
-- path: assets/bg-3.jpg
+- path: assets/bg-3.webp
   origin: ai
-  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920"
+  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.0"
   date: 2026-11-23
   ships: true
-- path: assets/bg-4.jpg
+- path: assets/bg-4.webp
   origin: ai
-  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920"
+  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.0"
   date: 2026-11-23
   ships: true
-- path: assets/bg-5.jpg
+- path: assets/bg-5.webp
   origin: ai
-  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920"
+  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_5.0_lite"
   date: 2026-11-23
   ships: true
@@ -337,9 +337,9 @@
   model: "seedream_5.0_lite"
   date: 2026-11-23
   ships: true
-- path: assets/title.jpg
+- path: assets/title.webp
   origin: ai
-  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920"
+  tool: "Dreamina; background; corner marks refilled by tools/clean-marks.js (2026-11-26), scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_5.0_lite"
   date: 2026-11-23
   ships: true
@@ -521,33 +521,33 @@
 # five harbour backgrounds, ten boat sheets and two rider sets (text-to-image and image-to-image, Seedream 4.7,
 # 2K, 8 credits each; cut out with Dreamina, 8 credits each; 360 credits of that day's free grant). Prompts and
 # node ids: design/sea-art/. Sheets were cut into sprites by tools/sprite-sheet.js; strips by tools/rider-anim.js.
-- path: assets/sea-1.jpg
+- path: assets/sea-1.webp
   origin: ai
-  tool: "Dreamina; background (dhow harbour), canvas node node_zdjtmfcmee; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (dhow harbour), canvas node node_zdjtmfcmee; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
-- path: assets/sea-2.jpg
+- path: assets/sea-2.webp
   origin: ai
-  tool: "Dreamina; background (fishing harbour), canvas node node_xatsrr9vv7; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (fishing harbour), canvas node node_xatsrr9vv7; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
-- path: assets/sea-3.jpg
+- path: assets/sea-3.webp
   origin: ai
-  tool: "Dreamina; background (steam ferry port), canvas node node_fbv0p3q8cw; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (steam ferry port), canvas node node_fbv0p3q8cw; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
-- path: assets/sea-4.jpg
+- path: assets/sea-4.webp
   origin: ai
-  tool: "Dreamina; background (modern marina), canvas node node_15z8fh097n; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (modern marina), canvas node node_15z8fh097n; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
-- path: assets/sea-5.jpg
+- path: assets/sea-5.webp
   origin: ai
-  tool: "Dreamina; background (floating sea port), canvas node node_p4hdmqx2nb; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (floating sea port), canvas node node_p4hdmqx2nb; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
@@ -971,33 +971,33 @@
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
-- path: assets/snow-1.jpg
+- path: assets/snow-1.webp
   origin: ai
-  tool: "Dreamina; background (tundra camp at dusk), canvas node node_ar46hjps99; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (tundra camp at dusk), canvas node node_ar46hjps99; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
-- path: assets/snow-2.jpg
+- path: assets/snow-2.webp
   origin: ai
-  tool: "Dreamina; background (winter village), canvas node node_ye5m0qjc0c; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (winter village), canvas node node_ye5m0qjc0c; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
-- path: assets/snow-3.jpg
+- path: assets/snow-3.webp
   origin: ai
-  tool: "Dreamina; background (snow depot, 1930), canvas node node_91chm163sp; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (snow depot, 1930), canvas node node_91chm163sp; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
-- path: assets/snow-4.jpg
+- path: assets/snow-4.webp
   origin: ai
-  tool: "Dreamina; background (ski resort), canvas node node_00sf259rjf; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (ski resort), canvas node node_00sf259rjf; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true
-- path: assets/snow-5.jpg
+- path: assets/snow-5.webp
   origin: ai
-  tool: "Dreamina; background (ice city at night), canvas node node_bdfme5w441; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920"
+  tool: "Dreamina; background (ice city at night), canvas node node_bdfme5w441; corner marks refilled by tools/clean-marks.js, scaled to 1080x1920; re-encoded from the 4:4:4 JPEG to WebP quality 84 with ffmpeg (2026-12-07)"
   model: "seedream_4.7"
   date: 2026-11-26
   ships: true

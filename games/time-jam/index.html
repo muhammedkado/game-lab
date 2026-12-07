@@ -22,7 +22,7 @@
 <script>if (document.fonts) [400, 700, 800].forEach(w => document.fonts.load(w + ' 32px Almarai', 'ابجد abc').catch(() => {}));</script>
 <script src="config.js?v=9828e26a"></script>
 <script src="ads.js?v=f5cecaa5"></script>
-<script src="assets/sfx-data.js?v=5a17edff"></script>
+<script>var SFX_SRC = 'assets/sfx-data.js?v=5a17edff'; // the recorded sounds, 1.4 MB: asked for once the menu is up (loadSfx), never before it</script>
 <script src="assets/rider-anim.js?v=3a5e04d5"></script>
 <script src="assets/mosaic-data.js?v=febf415a"></script>
 <script>
@@ -130,9 +130,17 @@ function startAudio() {
   }
   if (audio.ac.state === 'suspended') audio.ac.resume();
 }
-// Recorded sounds (assets/sfx-data.js, CC0): decoded once when audio starts; until then, or if decoding
-// fails, the synthesized stand-ins below play instead.
+// Recorded sounds (assets/sfx-data.js, CC0): the file is asked for once the menu is up (a script tag, as the
+// page's own scripts are, so it also loads from file://), and decoded once both it and the audio are there;
+// until then, or if either fails, the synthesized stand-ins below play instead.
 const SAMPLES = {};
+let sfxAsked = false;
+function loadSfx() {
+  if (sfxAsked || window.SFX_DATA) return;
+  sfxAsked = true;
+  const el = document.createElement('script'); el.src = SFX_SRC; el.onload = () => { if (audio) loadSamples(); };
+  document.head.appendChild(el);
+}
 function loadSamples() {
   const data = window.SFX_DATA; if (!data || !audio.ac.decodeAudioData) return;
   for (const k in data) {
@@ -903,8 +911,10 @@ const KIND = {
 
 // ---- The art: Dreamina images in assets/ (provenance.yaml), loaded era by era ---------------------
 // Plain Image objects from relative paths (no fetch), so the game opens from file:// and plays
-// offline. The title art and the era being played load first; the other eras follow one at a time
-// in the background. A scene whose era is not in yet shows a drawn loading screen; a failed image
+// offline. The title art and the era being played load first, and nothing else before the menu: an
+// era asks only for what it draws (its ground, its ten vehicles, its riders' strips, the effect sheets
+// of its way of moving). Then the recorded sounds and the other eras follow in the background, one era
+// at a time. A scene whose era is not in yet shows a drawn loading screen with a bar; a failed image
 // falls back to code.
 const COLOURS = ['red', 'blue', 'green', 'yellow', 'purple'];
 const IMGS = {};                                 // file -> Image, shared by eras (rider sets repeat)
@@ -930,27 +940,27 @@ function requestEra(e) {
   const g = LOAD[e]; if (g.started) return;
   g.started = true;
   const E = ERAS[e];
-  E.bgImg = getImg(E.bg + '.jpg');
+  E.bgImg = getImg(E.bg + '.webp');
   E.smallImg = COLOURS.map(c => getImg(`${E.small}-${c}.webp`));
   E.bigImg = COLOURS.map(c => getImg(`${E.big}-${c}.webp`));
-  E.riderImg = COLOURS.map(c => getImg(`${E.riders}-${c}.webp`));
   E.riderAnim = COLOURS.map(c => getImg(`${E.riders}-anim-${c}.webp`)); // stand, two steps, a jump (tools/rider-anim.js)
-  g.imgs = [E.bgImg, ...E.smallImg, ...E.bigImg, ...E.riderImg, ...E.riderAnim, ...fxSheets()];
+  g.imgs = [E.bgImg, ...E.smallImg, ...E.bigImg, ...E.riderAnim, ...fxSheets(E.move)];
   onLoaded();
 }
 function onLoaded() {
   LOAD.forEach((g, e) => {
     if (g.started && !g.ready && g.imgs.every(im => im.done)) { g.ready = true; prepareEra(e); bgKey = ''; events.push({ type: 'era-art', era: e + 1 }); }
   });
-  // once the first wave is in, the next era in the queue starts (one at a time)
+  // once the first wave is in, the recorded sounds are asked for and the next era in the queue starts (one at a time)
   if (titleImg && titleImg.done && !LOAD.some(g => g.started && !g.ready)) {
+    loadSfx();
     const next = loadQueue.find(e => !LOAD[e].started);
     if (next != null) requestEra(next);
   }
 }
 function loadProgress(eras) {
   let n = 1, d = titleImg && titleImg.done ? 1 : 0;
-  for (const e of eras) { const g = LOAD[e]; n += g.started ? g.imgs.length : 21; if (g.started) d += g.imgs.filter(im => im.done).length; }
+  for (const e of eras) { const g = LOAD[e]; n += g.started ? g.imgs.length : 18; if (g.started) d += g.imgs.filter(im => im.done).length; }
   return d / n;
 }
 const okImg = img => !!img && img.complete && img.naturalWidth > 0;
@@ -1269,7 +1279,7 @@ function facingCue(x, y, dx, dy, c, e) {
 const RIDER_ATLAS = window.RIDER_ANIM || { fw: 99, fh: 167, cx: 50, gy: 165, hh: 160 }; // assets/rider-anim.js, written with the strips
 const MO = { f: 0, lift: 0, lean: 0, sy: 1 }; // scratch: one motion at a time, nothing allocated per rider
 function drawRider(x, y, ci, h, a = 1, e = eraNow(), m = null) {
-  const E = ERAS[e], strip = E.riderAnim ? E.riderAnim[ci] : null, set = E.riderImg, img = set ? set[ci] : null, a0 = ctx.globalAlpha;
+  const E = ERAS[e], strip = E.riderAnim ? E.riderAnim[ci] : null, a0 = ctx.globalAlpha;
   const lift = m ? m.lift : 0, sh = clamp(1 - lift / (h * 1.1), 0.4, 1); // the shadow shrinks as it leaves the ground
   ctx.fillStyle = `rgba(0,0,0,${0.35 * a * sh})`; ell(x, y - 2, h * 0.3 * sh, h * 0.07 * sh); ctx.fill();
   ctx.globalAlpha = a0 * a;
@@ -1278,8 +1288,7 @@ function drawRider(x, y, ci, h, a = 1, e = eraNow(), m = null) {
   if (okImg(strip)) {
     const A = RIDER_ATLAS, k = h / A.hh, n = Math.max(1, Math.round(strip.naturalWidth / A.fw)), f = m ? Math.min(n - 1, m.f) : 0;
     ctx.drawImage(strip, f * A.fw, 0, A.fw, A.fh, -A.cx * k, -A.gy * k, A.fw * k, A.fh * k);
-  } else if (okImg(img)) { const w = h * img.naturalWidth / img.naturalHeight; ctx.drawImage(img, -w / 2, -h, w, h); }
-  else { ctx.fillStyle = PAL[ci].base; rrect(-h * 0.22, -h * 0.62, h * 0.44, h * 0.6, h * 0.16); ctx.fill(); ctx.fillStyle = '#2a1d17'; ell(0, -h * 0.75, h * 0.2, h * 0.2); ctx.fill(); }
+  } else { ctx.fillStyle = PAL[ci].base; rrect(-h * 0.22, -h * 0.62, h * 0.44, h * 0.6, h * 0.16); ctx.fill(); ctx.fillStyle = '#2a1d17'; ell(0, -h * 0.75, h * 0.2, h * 0.2); ctx.fill(); }
   ctx.restore();
   ctx.globalAlpha = a0;
 }
@@ -2581,7 +2590,9 @@ const FX = {
   wash: { file: 'fx-wash.webp', ring: [0, 2], swirl: [1, 3, 4, 5, 6, 7], disc: [8, 9] },
   snow: { frames: [0, 1, 2, 3, 4, 5, 6, 7], make: snowSheet },                             // powder snow: the dust clouds, whitened here
 };
-function fxSheets() { return Object.values(FX).filter(k => k.file).map(k => (k.img = k.img || getImg(k.file))); }
+// The sheets each way of moving draws; the sparks belong to every era. An era waits only for its own.
+const FX_USE = { walk: ['dust'], drive: ['smoke', 'dust'], fly: ['wash'], sail: ['wash'], sled: ['dust', 'smoke'] };
+function fxSheets(move) { return ['spark', ...FX_USE[move]].map(k => (FX[k].img = FX[k].img || getImg(FX[k].file))); }
 function snowSheet() { // made once from the dust sheet: the colour taken out, lifted to a cold white, the clouds' own shapes kept
   const S = FX.snow; if (S.cv) return S.cv;
   const img = FX.dust.img; if (!okImg(img)) return null;
@@ -4326,7 +4337,7 @@ window.game = {
   const want = Math.floor(Number(params.get('level')) || 0);
   bootEra = eraOf(want >= 1 ? Math.min(want, tune.levels) : nextLevel());
   queueWorld(bootEra);
-  titleImg = getImg('title.jpg');
+  titleImg = getImg('title.webp');
   requestEra(bootEra);
 }
 reset();
