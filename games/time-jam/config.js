@@ -45,12 +45,15 @@ window.CONFIG = {
   // Every row raises something over the row before and lowers nothing, and each band starts where
   // the one before ends, so no level can come out easier than the one before it
   // (evidence/dealer-proof.txt). Keep vehicles <= 52 (the solver's sets) and lots <= 8x10 (cells >= 71 px).
+  // Rows 1-5 serve levels 1-5 only (later seasons start at row 6). Their trap bands are measured under the
+  // loose rule (tight_from: the dealer's way out keeps one stop spare), where most deals have no trap at all,
+  // so they are low on purpose: a gentle ramp for a new player. Level 6 is the first tight one.
   level_table: [
     [6, 2, 4, 5, 0, 0, 0, 0, 1, 1, 0, 0],         // 1  camels: every lane clear, one tap fills one camel
-    [7, 2, 4, 5, 0, 0, 0, 0, 2, 2, 1, 3],         // 2  صعبة: one camel blocks another, three stops only
-    [8, 3, 5, 5, 1, 0, 0, 0, 2, 2, 3, 6],         // 3  the howdah camel: 3 cells, 8 riders; a third colour
-    [9, 3, 5, 6, 1, 0, 0, 0, 2, 2, 6, 10],        // 4  صعبة
-    [10, 3, 5, 6, 2, 0, 0, 0, 2, 3, 10, 14],      // 5  صعبة جداً
+    [7, 2, 4, 5, 0, 0, 0, 0, 2, 2, 0, 0],         // 2  one camel blocks another; no tap loses the level yet
+    [8, 3, 5, 5, 1, 0, 0, 0, 2, 2, 1, 2],         // 3  the howdah camel: 3 cells, 8 riders; a third colour; the first trap
+    [9, 3, 5, 6, 1, 0, 0, 0, 2, 2, 2, 4],         // 4
+    [10, 3, 5, 6, 2, 0, 0, 0, 2, 3, 4, 7],        // 5  the last gentle one: from level 6 the tight rule and the labels start
     [11, 3, 6, 6, 2, 0, 0, 0, 3, 3, 14, 16],      // 6  donkeys and carts
     [12, 3, 6, 6, 3, 0, 0, 0, 3, 3, 16, 18],      // 7  صعبة
     [13, 3, 6, 7, 3, 2, 0, 0, 3, 3, 18, 20],      // 8  covered donkeys arrive
@@ -75,10 +78,11 @@ window.CONFIG = {
 
   // Each era's five levels by tier: 0 plain, 1 "صعبة" (levels 2 and 4), 2 "صعبة جداً" (level 5, a red banner first).
   tiers: [0, 1, 0, 1, 2],
+  tiers_first: [0, 0, 0, 0, 0], // levels 1-5 only (a new player's first era): no hard label before level 6
   hard_candidates: { value: 4, min: 1, max: 12, step: 1 },  // in-band deals compared on a "صعبة" level; the one with the most traps is kept
   super_candidates: { value: 8, min: 1, max: 20, step: 1 }, // the same for a "صعبة جداً" level
   plan_gates: { value: 2, min: 1, max: 5, step: 1 },        // stops the dealer's own winning order holds at once before tight_from
-  tight_from: { value: 2, min: 2, max: 26, step: 1 },       // from this level that order holds every stop at once: wrong taps cost more
+  tight_from: { value: 6, min: 2, max: 26, step: 1 },       // from this level that order holds every stop at once: wrong taps cost more (levels 2-5 keep one stop spare)
   solver_nodes: { value: 60000, min: 5000, max: 400000, step: 5000 }, // search budget per dealt level
   trap_nodes: { value: 30000, min: 5000, max: 200000, step: 5000 },   // search budget for counting one deal's traps
   deal_attempts: { value: 4000, min: 100, max: 8000, step: 100 },     // deals tried before the dealer keeps the nearest one
@@ -88,10 +92,10 @@ window.CONFIG = {
   // instead of counting again on the phone; otherwise it counts, and scans from 0 if it no longer fits.
   deal_bookmarks: [
     [5, 0, 'scf1cp'], // 1
-    [10, 2, '1n1d7aw'], // 2
-    [1, 6, 'uio0y9'], // 3
-    [6, 10, 'ngieu1'], // 4
-    [4, 14, '1iy28pv'], // 5
+    [1, 0, '1pixka9'], // 2  (levels 2-5 rescanned 2026-12-07: no hard tier, the loose rule, the gentle bands)
+    [47, 1, 'wezlh1'], // 3
+    [380, 3, 'dv2oqu'], // 4
+    [55, 4, '1chp1vb'], // 5
     [59, 14, '1qjourx'], // 6
     [6, 18, '8jsfjp'], // 7
     [11, 20, '1s88pzi'], // 8

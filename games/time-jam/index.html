@@ -20,7 +20,7 @@
 <body>
 <canvas id="game"></canvas>
 <script>if (document.fonts) [400, 700, 800].forEach(w => document.fonts.load(w + ' 32px Almarai', 'ابجد abc').catch(() => {}));</script>
-<script src="config.js?v=35c181ef"></script>
+<script src="config.js?v=39d98bc4"></script>
 <script src="ads.js?v=f5cecaa5"></script>
 <script src="assets/sfx-data.js?v=5a17edff"></script>
 <script src="assets/rider-anim.js?v=3a5e04d5"></script>
@@ -1532,7 +1532,8 @@ const P2 = []; for (let i = 0; i <= 52; i++) P2.push(2 ** i);
 const bit = (m, i) => ((m / P2[i]) & 1) === 1;
 const fullMask = n => P2[n] - 1;
 // The tier of level L, by its place in its era (config.js tiers): 0 plain, 1 "صعبة", 2 "صعبة جداً".
-const tierOf = L => CONFIG.tiers[(L - 1) % ERA_LEVELS] | 0;
+// The very first era has its own row (tiers_first): a new player meets no hard label before level 6.
+const tierOf = L => (L <= ERA_LEVELS && CONFIG.tiers_first || CONFIG.tiers)[(L - 1) % ERA_LEVELS] | 0;
 const isHard = L => tierOf(L) > 0;
 // One row of config.js's level_table per level: vehicles (garage stock included), colours, lot,
 // big vehicles, covered, garages and their stock, and the bands its chain depth and traps must fall in.
