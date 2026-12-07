@@ -219,29 +219,47 @@ const sfx = {
 // ---- Storage: unlocked level and best per level; the game works without it -------------
 const SAVE = OPEN_ALL ? 'attar-review:' : 'attar:';
 const store = { // read once, then kept in memory: the title draws from it every frame
-  mem: {},
+  mem: {}, own: {}, // own: keys the browser refused to keep; for those the memory is all there is
   get(k, d) {
     if (k in this.mem) return this.mem[k];
     let v = d; try { const s = localStorage.getItem(SAVE + k); if (s !== null) v = JSON.parse(s); } catch (_) {}
     return this.mem[k] = v;
   },
-  set(k, v) { this.mem[k] = v; try { localStorage.setItem(SAVE + k, JSON.stringify(v)); } catch (_) {} },
-  del(k) { delete this.mem[k]; try { localStorage.removeItem(SAVE + k); } catch (_) {} },
+  /** The value as it is kept now, not as this tab last saw it: for what is read, changed and written back. */
+  fresh(k, d) {
+    if (!this.own[k]) try { const s = localStorage.getItem(SAVE + k); return this.mem[k] = s !== null ? JSON.parse(s) : d; } catch (_) {}
+    return this.get(k, d); // no store to read: what this tab remembers
+  },
+  set(k, v) { this.mem[k] = v; try { localStorage.setItem(SAVE + k, JSON.stringify(v)); delete this.own[k]; } catch (_) { this.own[k] = 1; } },
+  del(k) { delete this.mem[k]; delete this.own[k]; try { localStorage.removeItem(SAVE + k); } catch (_) {} },
 };
 muted = store.get('muted', false);
+// The game open in two tabs: what the other tab wrote is read again, so both show one purse, one streak and one saved level.
+addEventListener('storage', e => {
+  if (e.key !== null && !e.key.startsWith(SAVE)) return;
+  for (const k of e.key === null ? Object.keys(store.mem) : [e.key.slice(SAVE.length)]) if (!store.own[k]) delete store.mem[k];
+  if (e.key === null || e.key === SAVE + 'purse') { const was = looksKey(); loadPurse(); if (looksKey() !== was) { dropSprites(); dropShelves(); } }
+  if (state.brk && !state.brk.done && !streakBreak()) state.brk = null; // the broken-streak sheet was answered in the other tab
+});
 
 // ---- The purse and دكّاني (My Shop): dirhams earned by play, spent on looks only ---------------------
 // Paid once each: a level's stars (a better result later pays the difference, the same or a worse one nothing),
 // a served customer's tip, the day's daily flask, the streak's rewards. Nothing sold here changes a level, its stars or its hints.
 // One new store key, purse; a player with none (every save before this) starts with an empty purse.
+// Every change reads the purse from the store first (loadPurse), changes that one thing and writes it back (savePurse),
+// so a second tab's earnings and purchases are kept and nothing is paid twice.
 const PAY = { stars: [0, 4, 7, 10], tip: 10, daily: 15, streak3: 30, streak7: 70 };
-const purse = (() => {
-  const p = store.get('purse', null), ok = !!p && typeof p === 'object', map = k => (ok && p[k] && typeof p[k] === 'object' ? p[k] : {});
-  return { coins: ok ? Math.max(0, Math.floor(p.coins) || 0) : 0, paid: map('paid'), tips: map('tips'), day: ok ? p.day | 0 : 0, own: map('own'), on: map('on') };
-})(); // paid: level -> stars paid for · tips: level -> 1 · day: the last daily flask paid · own: item -> 1 · on: what is in use
+const purse = { coins: 0, paid: {}, tips: {}, day: 0, own: {}, on: {} }; // paid: level -> stars paid for · tips: level -> 1 · day: the last daily flask paid · own: item -> 1 · on: what is in use
+function loadPurse() {
+  const p = store.fresh('purse', null), ok = !!p && typeof p === 'object', map = k => (ok && p[k] && typeof p[k] === 'object' ? p[k] : {});
+  purse.coins = ok ? Math.max(0, Math.floor(p.coins) || 0) : 0; purse.day = ok ? p.day | 0 : 0;
+  purse.paid = map('paid'); purse.tips = map('tips'); purse.own = map('own'); purse.on = map('on');
+}
+loadPurse();
 const savePurse = () => store.set('purse', purse);
-/** Pays n dirhams; the win sheet lists what this result earned and why. */
-function earn(n, why) { if (!(n > 0)) return; purse.coins += n; state.earned.push({ n, why }); savePurse(); events.push({ type: 'coins', n, why }); }
+const looksKey = () => JSON.stringify([purse.own, purse.on]); // what the drawn-once pictures depend on
+/** Pays n dirhams into the purse just loaded (the caller saves it); the win sheet lists what this result earned and why. */
+function earn(n, why) { if (!(n > 0)) return; purse.coins += n; state.earned.push({ n, why }); events.push({ type: 'coins', n, why }); }
 /** Arabic counting for dirhams, on their own or as a subject: درهم واحد، درهمان، 3 دراهم ... 11 درهما ... 100 درهم */
 const dirhamsWord = n => { const m = n % 100; return n === 1 ? 'درهم واحد' : n === 2 ? 'درهمان' : m >= 3 && m <= 10 ? `${n} دراهم` : m >= 11 ? `${n} درهما` : `${n} درهم`; };
 // The shop's shelf. decor: each is shown or put away on its own; stopper and pour: one of a kind is in use at a time.
@@ -262,6 +280,7 @@ const decor = id => !!(purse.own[id] && purse.on[id]);                          
 const look = kind => { const id = purse.on[kind]; return id && purse.own[id] ? id : ''; };      // the stopper or pour effect in use ('' = the plain one)
 /** The button on a shop row: buys what is not owned (never below zero), else shows it or puts it away. */
 function shopTap(q) {
+  loadPurse(); // as it is kept now: another tab may have earned, bought or put away
   const own = !!purse.own[q.id];
   if (!own && purse.coins < q.p) { sfx.nope(); state.shopMsg = `ينقصك ${dirhamsWord(q.p - purse.coins)}. النجوم والزبائن وعطر اليوم تملأ الكيس`; return; }
   const on = own ? !inUse(q) : true;
@@ -502,13 +521,12 @@ const nextStreakPay = n => (n < 3 ? 3 : (Math.floor(n / 7) + 1) * 7); // the nex
 const daysWord = n => n === 1 ? 'يوم واحد' : n === 2 ? 'يومين' : n >= 3 && n <= 10 ? `${n} أيام` : `${n} يوما`; // after كانت or a noun
 /** A streak of two days or more that has broken and was not told yet: { n, mend }, else null. */
 function streakBreak() {
-  const s = store.get('streak', { last: 0, n: 0, best: 0 }), y = dayBefore(dateKey());
+  const s = store.fresh('streak', { last: 0, n: 0, best: 0 }), y = dayBefore(dateKey()); // fresh: another tab may have won, mended or been told
   if (!(s.n >= 2) || s.last >= y || s.told === s.last) return null;
   return { n: s.n, mend: adsOn() && s.last === dayBefore(y) && s.mended !== s.last };
 }
 function closeBreak() { // told once: the same break is not said again, and its one chance is over
-  const s = store.get('streak', { last: 0, n: 0, best: 0 });
-  if (!state.brk.done) { s.told = s.last; store.set('streak', s); }
+  if (!state.brk.done && streakBreak()) { const s = store.get('streak', null); s.told = s.last; store.set('streak', s); } // only a break that still stands
   state.brk = null;
 }
 function askMend() {
@@ -517,7 +535,7 @@ function askMend() {
     if (scene !== 'title' || state.brk !== b) return;
     const now = streakBreak(); // the day may have turned while the ad ran
     if (!ok || !now || !now.mend) { b.fail = true; b.mend = !!now && now.mend; return; }
-    const s = store.get('streak', { last: 0, n: 0, best: 0 });
+    const s = store.get('streak', null); // streakBreak() has just read it from the store
     s.last = s.mended = dayBefore(dateKey()); store.set('streak', s);
     b.done = true; sfx.extra(); events.push({ type: 'mend', n: s.n });
   });
@@ -1121,12 +1139,13 @@ function finishLevel() {
   if (state.hintUsed) stars = Math.min(stars, 2);
   state.stars = stars; state.soukDone = false;
   const secs = Math.floor(state.time);
+  loadPurse(); // as it is kept now, so what another tab was paid for is not paid again
   if (state.daily) { // T3: the daily's best and the streak
     const key = 'daily:' + state.day, old = store.get(key, null); // the day it was dealt, even when won after midnight
     const better = !old || stars > old.stars || (stars === old.stars && state.moves < old.moves);
     if (better) store.set(key, { stars, moves: state.moves });
     state.best = better ? { stars, moves: state.moves } : old;
-    const sk = store.get('streak', { last: 0, n: 0, best: 0 }), t = state.day;
+    const sk = store.fresh('streak', { last: 0, n: 0, best: 0 }), t = state.day; // fresh: a day won in another tab is not counted or paid again
     if (sk.last < t) {
       const on = sk.last === dayBefore(t);
       if (!on && sk.n >= 2) state.streakLost = sk.n; // a streak ended before this win: the sheet says a new one began
@@ -1149,6 +1168,7 @@ function finishLevel() {
     state.allDone = state.level >= LEVELS;
     state.soukDone = state.level % PER === 0 || state.allDone;
   }
+  if (state.earned.length) savePurse();
   playLog.row(q => { q.w++; if (!q.f) q.f = q.a || 1; q.bm = q.bm == null ? state.moves : Math.min(q.bm, state.moves); q.bt = q.bt == null ? secs : Math.min(q.bt, secs); });
   state.gained = `${stars}`; state.score = stars;
   sfx.win(); buzz(30); events.push({ type: 'win', level: state.level, stars });
