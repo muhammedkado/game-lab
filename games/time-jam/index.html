@@ -20,7 +20,7 @@
 <body>
 <canvas id="game"></canvas>
 <script>if (document.fonts) [400, 700, 800].forEach(w => document.fonts.load(w + ' 32px Almarai', 'ابجد abc').catch(() => {}));</script>
-<script src="config.js?v=8b59ee63"></script>
+<script src="config.js?v=0b24875c"></script>
 <script src="ads.js?v=f5cecaa5"></script>
 <script>var SFX_SRC = 'assets/sfx-data.js?v=5a17edff'; // the recorded sounds, 1.4 MB: asked for once the menu is up (loadSfx), never before it</script>
 <script src="assets/rider-anim.js?v=3a5e04d5"></script>
@@ -1832,7 +1832,7 @@ function dealLevel(L) {
 // Each attempt has its own seed (game seed, level, attempt number), so any one deal can be made again
 // on its own. config.js's deal_bookmarks hold, for the shipped seed, the attempt where the full scan
 // ends: the game deals that attempt first and keeps it if it still fits its bands (the very deal the
-// scan would end on; levels 2-5 hold a hand-picked deal instead, see config.js); otherwise (another
+// scan would end on; levels 2-6 hold a hand-picked deal instead, see config.js); otherwise (another
 // seed, a changed value) it scans from 0.
 const seedFor = (base, L, a) => (Math.imul(base, 7919) + Math.imul(L, 104729) + Math.imul(a + 1, 0x9E3779B1 | 0)) | 0;
 // A short fingerprint of a deal: where every vehicle stands, its colour and the whole line.

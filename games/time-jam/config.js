@@ -94,19 +94,19 @@ window.CONFIG = {
   // count, the deal's hash] (written by the offline proof, evidence/dealer-proof.txt). Only a
   // shortcut: the game deals that attempt and, when its hash matches, takes the measured trap count
   // instead of counting again on the phone; otherwise it counts, and scans from 0 if it no longer fits.
-  // Levels 2-5 are the exception: under the loose rule a trap count alone says little about how a level
-  // plays, so each of these four is a deal picked by hand from attempts 0-3999, inside its row's bands,
-  // for a steady ramp into level 6. The measure is a simulated player who always taps a free vehicle in
-  // the head rider's colour when there is one and any free vehicle otherwise (lost when the stops fill,
-  // 4,500 plays per deal); its win rate is the "greedy" figure beside each. A scan from 0 (another
-  // ?seed=, or changed values above) ends on the first deal in the band instead, with no such promise.
+  // Levels 2-6 are the exception: a trap count alone says little about how a level plays (least of all
+  // under the loose rule), so each of these five is a deal picked by hand from attempts 0-3999, inside its
+  // row's bands, for a steady ramp into the tight rule. The measure is a simulated player who always taps
+  // a free vehicle in the head rider's colour when there is one and any free vehicle otherwise (lost when
+  // the stops fill, 6,000 plays per deal); its win rate is the "greedy" figure beside each. A scan from 0
+  // (another ?seed=, or changed values above) ends on the first deal in the band instead, with no such promise.
   deal_bookmarks: [
     [5, 0, 'scf1cp'], // 1     greedy 100%
     [3052, 0, 'sz6qnb'], // 2  greedy 87% (a two-colour deal is either 100% or at most this)
     [322, 1, 'wsvm84'], // 3   greedy 83%
     [760, 2, '1tcq20d'], // 4  greedy 79%
-    [1042, 4, '16q3wrk'], // 5 greedy 75%; level 6, the first tight one, is about 52%
-    [59, 14, '1qjourx'], // 6
+    [1042, 4, '16q3wrk'], // 5 greedy 75%
+    [2359, 14, '17avfgh'], // 6 greedy 71%: the first tight one (the scan's own deal, attempt 59, was 52%)
     [6, 18, '8jsfjp'], // 7
     [11, 20, '1s88pzi'], // 8
     [16, 30, 'tebvsx'], // 9
