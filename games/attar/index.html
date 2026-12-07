@@ -224,6 +224,7 @@ const store = { // read once, then kept in memory: the title draws from it every
     return this.mem[k] = v;
   },
   set(k, v) { this.mem[k] = v; try { localStorage.setItem(SAVE + k, JSON.stringify(v)); } catch (_) {} },
+  del(k) { delete this.mem[k]; try { localStorage.removeItem(SAVE + k); } catch (_) {} },
 };
 muted = store.get('muted', false);
 
@@ -569,13 +570,16 @@ function startLevel(lv) {
   state.level = lv; state.daily = lv === 0; state.day = lv === 0 ? dateKey() : 0; /* the daily flask keeps the date it was dealt on */ state.phase = 'deal'; state.anim = null; state.sel = -1; state.hint = null; state.msg = null; state.lay = null;
   SMALL = -1; LOCK = -1; LOCK_NEED = 0;
   events.push({ type: 'deal', level: lv });
+  const sv = savedGame(lv);
   if (lv === 0) { // T3: the same daily flask for everyone today
+    if (sv && sv.deal) { try { loadDeal(sv.deal, sv); return; } catch (_) { state.phase = 'deal'; } } // today's flask as it was left: no new deal
+    store.del(saveKey(true)); // nothing to pick up, or a flask of another day
     seed = (Math.imul(state.day, 2654435761) | 0) || 1;
     state.dealer = { tries: 0 };
     return;
   }
   const d = DATA[lv - 1];
-  loadDeal({ st: d.st, par: d.par, cap: d.cap, veil: d.veil, hard: d.hard, lock: d.lock, limit: limitOf(lv) });
+  loadDeal({ st: d.st, par: d.par, cap: d.cap, veil: d.veil, hard: d.hard, lock: d.lock, limit: limitOf(lv) }, sv);
 }
 function dealStep() {
   const d = state.dealer;
@@ -585,7 +589,7 @@ function dealStep() {
     if (r) { loadDeal(r); return; }
   }
 }
-function loadDeal(r) {
+function loadDeal(r, sv = null) { // sv: this level's save, when there is one
   const lv = state.level;
   state.start = r.st.slice(); state.cap = r.cap; state.par = r.par; state.veil = r.veil; state.lock = r.lock; state.limit = state.limit0 = r.limit || 0;
   LOCK = r.lock ? r.lock[0] : -1; LOCK_NEED = r.lock ? r.lock[1] : 0;
@@ -594,8 +598,10 @@ function loadDeal(r) {
   state.hard = r.hard; // S2: said before the first pour
   state.seen = r.st.map(f => [...f].map(() => false));
   restartLevel(true);
-  playLog.row(q => { q.a++; });
-  state.msg = lv === 0 ? (state.hard ? 'عطر اليوم صعب: الهدف أطول، وله حل مؤكد' : 'عطر اليوم: يتغير كل يوم، وله حل مؤكد') : introMsg(lv);
+  const resumed = !!sv && resumeGame(sv); // the same attempt goes on: not counted again
+  if (sv && !resumed) clearSave(); // the level is not the one that was saved any more
+  if (!resumed) playLog.row(q => { q.a++; });
+  state.msg = resumed && lv !== 1 ? 'تمت المتابعة من حيث توقفت' : lv === 0 ? (state.hard ? 'عطر اليوم صعب: الهدف أطول، وله حل مؤكد' : 'عطر اليوم: يتغير كل يوم، وله حل مؤكد') : introMsg(lv);
   if (state.order && !state.msg && !store.get('orderSeen2', false)) { state.msg = 'زبون على الباب: اختم عطوره بالترتيب، وكل قارورة يأخذها ترجع لك فارغة'; store.set('orderSeen2', true); }
   events.push({ type: 'dealt', level: lv, par: r.par, hard: state.hard });
 }
@@ -609,7 +615,7 @@ function restartLevel(fresh) {
   SMALL = -1; state.lay = makeLayout(state.start.length, state.cap); // a restart puts the level back as dealt
   state.extraUsed = false; state.extraOk = null; state.time = 0;
   state.limit = state.limit0; state.more = state.moreBack = 0; state.mores = 0; // L2: a restart takes back the musk's pours
-  if (!fresh) playLog.row(q => { q.a++; });
+  if (!fresh) { playLog.row(q => { q.a++; }); clearSave(); }
   state.st = state.start.slice();
   const half = Math.floor(state.cap / 2); // the light veil hides the lower half, the dark one all but the top
   state.hidden = state.st.map((f, i) => [...f].map((_, k) => (state.veil === 2 || (state.veil === 1 && k < half)) && !state.seen[i][k]));
@@ -625,6 +631,63 @@ function restartLevel(fresh) {
   state.hintsLeft = tune.ads_free_hints; state.offerSeen = {}; // A1: with ads on, an attempt starts with its free hints
   if (!fresh) { sfx.ui(); state.msg = null; }
   updatePlan();
+}
+
+// ---- The level in progress: saved after every change, picked up on the next visit -----------------
+// One level and one daily flask are kept (store keys resume and resumeDaily). A save is used only on the board it
+// was made on: the level as it is dealt today (sig), or the daily flask of the same date. The win and a restart
+// clear it; a save that fits nothing is dropped. Nothing is asked: the title's button says which level goes on.
+const SAVE_UNDO = 150; // the steps back that are kept
+const bits = a => a.map(h => (h ? 1 : 0)).join(''), unbits = s => [...s].map(c => c === '1'); // a flask's veil as '0110'
+const saveKey = daily => (daily ? 'resumeDaily' : 'resume');
+const dealSig = () => [state.start.join(','), state.cap, state.par, state.veil, state.lock ? state.lock.join(':') : '', state.limit0,
+  state.order ? state.order.seq.join('.') + ':' + state.order.patience : ''].join('|');
+const clearSave = () => store.del(saveKey(state.daily));
+function saveGame() {
+  if (state.phase !== 'play') return; // the winning pour is not kept: the results clear the save
+  if (!state.undo.length && !state.hintUsed && !state.extraUsed) { clearSave(); return; } // the board as dealt: nothing to pick up
+  const o = state.order;
+  store.set(saveKey(state.daily), {
+    v: 1, level: state.level, day: state.day, sig: dealSig(),
+    deal: state.daily ? { st: state.start, par: state.par, cap: state.cap, veil: state.veil, hard: state.hard, lock: null } : null, // the daily is not dealt twice
+    st: state.st, hd: state.hidden.map(bits), seen: state.seen.map(bits), moves: state.moves,
+    undo: state.undo.slice(-SAVE_UNDO).map(u => ({ st: u.st, hd: u.hidden.map(bits), m: u.moves, o: u.order ? [u.order.stage, u.order.status] : null })),
+    order: o ? [o.stage, o.status] : null, takes: state.takes.map(q => [q.k, q.c]),
+    hintUsed: state.hintUsed, hintsLeft: state.hintsLeft, extraUsed: state.extraUsed, extraOk: state.extraOk,
+    limit: state.limit, mores: state.mores, more: state.more, moreBack: state.moreBack,
+    stuck: state.stuck, dead: state.dead, out: state.out, short: state.short,
+    time: Math.floor(state.time), chain: [state.chain.j, state.chain.n], chainBest: state.chainBest,
+  });
+}
+/** The save for level lv (0: today's daily flask), or null. */
+function savedGame(lv) {
+  const s = store.get(saveKey(lv === 0), null);
+  return s && s.v === 1 && (lv === 0 ? s.day === state.day : s.level === lv) ? s : null;
+}
+/** The level the title's button goes on with, 0 for none. */
+const savedLevel = () => { const s = store.get(saveKey(false), null); return s && s.v === 1 && s.level >= 1 && s.level <= LEVELS ? s.level : 0; };
+/** Puts a save back on the shelf that restartLevel() has just laid out. False, with nothing changed, when it does not fit. */
+function resumeGame(s) {
+  try {
+    const n = state.start.length + (s.extraUsed ? 1 : 0), rows = (a, len) => Array.isArray(a) && a.length === len && a.every(f => typeof f === 'string');
+    if (s.sig !== dealSig() || !rows(s.st, n) || !rows(s.hd, n) || !rows(s.seen, state.start.length) || !(s.moves >= 0)) return false;
+    if (s.st.some((f, i) => f.length !== s.hd[i].length || f.length > state.cap)) return false;
+    const undo = s.undo.map(u => ({ st: u.st.slice(), hidden: u.hd.map(unbits), moves: u.m, order: u.o ? { stage: u.o[0], status: u.o[1] } : null }));
+    const takes = (s.takes || []).map(([k, c]) => ({ k, c, t: state.t + 0.4 })); // a flask the customer was about to take: taken now
+    const chain = { j: s.chain[0] | 0, n: s.chain[1] | 0 }, ord = state.order ? { stage: s.order[0] | 0, status: s.order[1] } : null;
+    if (ord && !['open', 'served', 'left'].includes(ord.status)) return false;
+    state.st = s.st.slice(); state.hidden = s.hd.map(unbits); state.seen = s.seen.map(unbits); state.moves = s.moves; state.undo = undo; state.takes = takes;
+    if (ord) Object.assign(state.order, ord);
+    state.hintUsed = !!s.hintUsed; state.hintsLeft = s.hintsLeft | 0; state.extraUsed = !!s.extraUsed; state.extraOk = s.extraOk === undefined ? null : s.extraOk;
+    state.limit = Math.max(state.limit0, s.limit | 0); state.mores = s.mores | 0; state.more = s.more | 0; state.moreBack = s.moreBack | 0;
+    state.stuck = !!s.stuck; state.dead = !!s.dead; state.out = !!s.out; state.short = !!s.short;
+    state.time = s.time || 0; state.chain = chain; state.chainBest = s.chainBest | 0;
+    SMALL = state.extraUsed ? n - 1 : -1; state.lay = makeLayout(n, state.cap, SMALL); // the small flask is the last one
+    state.sealedAt = state.st.map(f => isSealed(f, state.cap) ? 0 : -1);
+    state.lockAt = LOCK >= 0 && !isLocked(state.st, state.cap) ? 0 : -1;
+    updatePlan(); events.push({ type: 'resume', level: state.level, moves: state.moves });
+    return true;
+  } catch (_) { return false; }
 }
 
 // ---- Player actions -------------------------------------------------------------------
@@ -781,7 +844,8 @@ function pour(i, j) {
   afterChange(true);
   return true;
 }
-function afterChange(poured) {
+function afterChange(poured) { settle(poured); saveGame(); }
+function settle(poured) {
   const cap = state.cap, delay = poured ? tune.pour_time * 0.78 : 0;
   state.st.forEach((f, k) => {
     const s = isSealed(f, cap);
@@ -931,7 +995,7 @@ function useHint() {
   const lv = state.level, start = state.start;
   ADS.rewarded('hint', tune.ads_hint_pack > 1 ? `${tune.ads_hint_pack} تلميحات` : 'تلميح').then(ok => {
     if (scene !== 'play' || state.level !== lv || state.start !== start || state.phase !== 'play') return;
-    if (ok) { state.hintsLeft = Math.max(0, tune.ads_hint_pack - 1); if (!showHint()) state.hintsLeft++; } else state.msg = 'لم يكتمل الإعلان: لا تلميح';
+    if (ok) { state.hintsLeft = Math.max(0, tune.ads_hint_pack - 1); if (!showHint()) state.hintsLeft++; saveGame(); } else state.msg = 'لم يكتمل الإعلان: لا تلميح';
   });
 }
 /** The next pour of an answer. L1: on a limited level, of an answer that fits in the pours left. */
@@ -959,10 +1023,12 @@ function showHint() {
     state.hint = { i: r.path[0][0], j: r.path[0][1], t: state.t }; sfx.hint();
     state.cursor = state.sel === r.path[0][0] ? r.path[0][1] : r.path[0][0];
     events.push({ type: 'hint', i: r.path[0][0], j: r.path[0][1] });
+    saveGame(); // the hint is part of the attempt: its cost to the stars comes back with the board
   } else { state.dead = true; state.msg = 'لا حل من هنا: تراجع بضع سكبات'; sfx.nope(); return false; } // QA M4: no pour shown, so no hint spent
   return true;
 }
 function finishLevel() {
+  clearSave();
   const extra = state.moves - state.par;
   // T2: gentler stars: 3 up to par+star3_extra, 2 up to par+star2_extra. R1: a veiled level allows veil_extra more.
   const slack = state.veil ? tune.veil_extra : 0;
@@ -1757,7 +1823,7 @@ const scenes = {
     update(dt) {
       state.t += dt;
       if (titlePage < 0) titlePage = firstPage();
-      if (pressed('Enter') || pressed('Space')) goPlay(unlocked());
+      if (pressed('Enter') || pressed('Space')) goPlay(savedLevel() || unlocked());
       else if (pressed('KeyD')) goPlay(0);
       else if (pressed('KeyS')) scene = 'stats';
       else if (pressed('ArrowLeft')) turnPage(1);
@@ -1775,7 +1841,7 @@ const scenes = {
       if (from.y > 750 && Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(ev.y - from.y)) { turnPage(dx > 0 ? 1 : -1); return; }
       const k = buttonAt(ev, btns);
       if (k && B[k] === was) {
-        if (k === 'start') goPlay(unlocked());
+        if (k === 'start') goPlay(savedLevel() || unlocked()); // a level left half-way goes on from where it was
         else if (k === 'daily') goPlay(0);
         else if (k === 'stats') { sfx.ui(); scene = 'stats'; }
         else if (k === 'pgNext') turnPage(1);
@@ -1804,7 +1870,8 @@ const scenes = {
         drawFlask(g, 0, 0, 0, layers, { stopper: 1, t }); drawWisp(0, -g.neckW * 0.95, SCENT[c].hi, t + k, 0.6);
         ctx.restore();
       });
-      drawButton(B.start, lv > 1 ? `تابع: المستوى ${lv}` : 'ابدأ', null, true);
+      const goOn = savedLevel();
+      drawButton(B.start, goOn ? `أكمل المستوى ${goOn}` : lv > 1 ? `تابع: المستوى ${lv}` : 'ابدأ', null, true);
       // T3: the daily flask and its streak
       const sk = streakNow(), db = B.daily, dy = db.y + (state.btnDown === db ? 3 : 0);
       drawButton(db, '', null);
