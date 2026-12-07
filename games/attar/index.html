@@ -29,7 +29,7 @@
 <script src="config.js?v=3cbdae19"></script>
 <script src="levels.js?v=19ce5262"></script>
 <script src="limits.js?v=ac7dd290"></script>
-<script src="ads.js?v=e8703d21"></script>
+<script src="ads.js?v=f450db84"></script>
 <script>
 'use strict';
 // Attar (عطّار): pour layered scented oils between glass flasks until each holds one scent.
@@ -48,7 +48,7 @@ const PIXEL = false;
 const FONT = 'Almarai, "SF Arabic", "Geeza Pro", "Noto Sans Arabic", Tahoma, sans-serif'; // Almarai: vendor/almarai.css
 const TITLE = 'عطّار · Attar';
 const CONTROLS = ['اضغط قارورة لترفعها، ثم اضغط أخرى لتسكب', 'الأسهم والمسافة · U تراجع · H تلميح · R إعادة'];
-// keys also: D the daily flask and S the stats on the title, E the free small flask when stuck (L2: the drop of musk when spoiled)
+// keys also: D the daily flask, S the stats and K the shop (دكّاني) on the title, E the free small flask when stuck (L2: the drop of musk when spoiled)
 const TOUCH = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (_) { return false; } })(); // a phone: no key line on the title
 const OPEN_ALL = params.get('open') === 'all'; // the review link: every level open, kept in its own save
 // Ads (round 4, ads.js): off on the website, on in the Android app (its shell sets ads_on); ?ads=1 shows the test cards here.
@@ -232,9 +232,9 @@ muted = store.get('muted', false);
 
 // ---- The purse and دكّاني (My Shop): dirhams earned by play, spent on looks only ---------------------
 // Paid once each: a level's stars (a better result later pays the difference, the same or a worse one nothing),
-// a served customer's tip, the day's daily flask. Nothing sold here changes a level, its stars or its hints.
+// a served customer's tip, the day's daily flask, the streak's rewards. Nothing sold here changes a level, its stars or its hints.
 // One new store key, purse; a player with none (every save before this) starts with an empty purse.
-const PAY = { stars: [0, 4, 7, 10], tip: 10, daily: 15 };
+const PAY = { stars: [0, 4, 7, 10], tip: 10, daily: 15, streak3: 30, streak7: 70 };
 const purse = (() => {
   const p = store.get('purse', null), ok = !!p && typeof p === 'object', map = k => (ok && p[k] && typeof p[k] === 'object' ? p[k] : {});
   return { coins: ok ? Math.max(0, Math.floor(p.coins) || 0) : 0, paid: map('paid'), tips: map('tips'), day: ok ? p.day | 0 : 0, own: map('own'), on: map('on') };
@@ -494,6 +494,34 @@ function introMsg(lv) {
 }
 /** T3: the daily streak; it counts while the last daily win was today or yesterday. */
 function streakNow() { const s = store.get('streak', { last: 0, n: 0, best: 0 }), t = dateKey(); return { ...s, n: s.last === t || s.last === dayBefore(t) ? s.n : 0, today: s.last === t }; }
+// The streak pays on its third day, its seventh, and every seventh after that. When it breaks, the title says so once
+// (told); with ads on, a streak that missed exactly one day can be mended by one watched ad, once per break: the
+// missed day is then counted as played (mended), and such a day cannot be mended over again.
+const streakPay = n => (n === 3 ? PAY.streak3 : n > 0 && n % 7 === 0 ? PAY.streak7 : 0);
+const nextStreakPay = n => (n < 3 ? 3 : (Math.floor(n / 7) + 1) * 7); // the next day of the streak that pays
+const daysWord = n => n === 1 ? 'يوم واحد' : n === 2 ? 'يومين' : n >= 3 && n <= 10 ? `${n} أيام` : `${n} يوما`; // after كانت or a noun
+/** A streak of two days or more that has broken and was not told yet: { n, mend }, else null. */
+function streakBreak() {
+  const s = store.get('streak', { last: 0, n: 0, best: 0 }), y = dayBefore(dateKey());
+  if (!(s.n >= 2) || s.last >= y || s.told === s.last) return null;
+  return { n: s.n, mend: adsOn() && s.last === dayBefore(y) && s.mended !== s.last };
+}
+function closeBreak() { // told once: the same break is not said again, and its one chance is over
+  const s = store.get('streak', { last: 0, n: 0, best: 0 });
+  if (!state.brk.done) { s.told = s.last; store.set('streak', s); }
+  state.brk = null;
+}
+function askMend() {
+  const b = state.brk; if (ADS.busy) return;
+  ADS.rewarded('streak_save', 'استعادة سلسلة الأيام').then(ok => {
+    if (scene !== 'title' || state.brk !== b) return;
+    const now = streakBreak(); // the day may have turned while the ad ran
+    if (!ok || !now || !now.mend) { b.fail = true; b.mend = !!now && now.mend; return; }
+    const s = store.get('streak', { last: 0, n: 0, best: 0 });
+    s.last = s.mended = dayBefore(dateKey()); store.set('streak', s);
+    b.done = true; sfx.extra(); events.push({ type: 'mend', n: s.n });
+  });
+}
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 /** One deal attempt for the daily flask: shuffled layers, kept only when the solver proves it solvable. */
 function dealAttempt() {
@@ -522,6 +550,7 @@ const B = {
   sExtra: { x: 100, y: 956, w: 520, h: 112 }, sMore: { x: 100, y: 956, w: 520, h: 112 }, // the stuck and spoiled sheets sit at the bottom
   stats: { x: 528, y: 16, w: 80, h: 80 }, back: { x: 220, y: 1172, w: 280, h: 86 },
   shop: { x: 412, y: 16, w: 80, h: 80 }, // دكّاني, beside the stats
+  kMend: { x: 100, y: 956, w: 520, h: 112 }, kOk: { x: 220, y: 1112, w: 280, h: 100 }, // the broken streak's sheet on the title
 };
 const TILE = k => ({ x: 70 + (3 - k % 4) * 150, y: 862 + Math.floor(k / 4) * 116, w: 130, h: 102 }); // a souk's twelve tiles, first on the right
 /** Flask geometry and positions for n flasks of a capacity: one shelf up to 6, else two; flask `small` is the small one (T1). */
@@ -579,6 +608,8 @@ function reset() {
     resAt: 0, starsShown: 0, s3: 0, s2: 0, press: null, log: null,
     hintsLeft: 0, offerSeen: {},
     earned: [], shopMsg: null, // دكّاني: what the last result paid ([{ n, why }]); the line under the shop's list
+    brk: null, brkAsked: false, // a broken streak on the title ({ n, mend, fail, done }), looked for once per visit
+    streakLost: 0, streakBonus: 0, // on a daily win: the streak it replaced (0: none broke), the reward this day of the streak paid
     limit: 0, out: false, short: false, // L1: the level's pour limit (0: none); out: none left; short: too few left to finish
     limit0: 0, more: 0, moreBack: 0, mores: 0, // L2: the limit as dealt; the pours a drop of musk would add now (0: not offered) and the steps it goes back; drops used this attempt
   };
@@ -1072,7 +1103,7 @@ function showHint() {
   return true;
 }
 function finishLevel() {
-  clearSave(); state.earned = [];
+  clearSave(); state.earned = []; state.streakLost = state.streakBonus = 0;
   const extra = state.moves - state.par;
   // T2: gentler stars: 3 up to par+star3_extra, 2 up to par+star2_extra. R1: a veiled level allows veil_extra more.
   const slack = state.veil ? tune.veil_extra : 0;
@@ -1087,9 +1118,15 @@ function finishLevel() {
     if (better) store.set(key, { stars, moves: state.moves });
     state.best = better ? { stars, moves: state.moves } : old;
     const sk = store.get('streak', { last: 0, n: 0, best: 0 }), t = state.day;
-    if (sk.last < t) { sk.n = sk.last === dayBefore(t) ? sk.n + 1 : 1; sk.last = t; sk.best = Math.max(sk.best || 0, sk.n); store.set('streak', sk); }
+    if (sk.last < t) {
+      const on = sk.last === dayBefore(t);
+      if (!on && sk.n >= 2) state.streakLost = sk.n; // a streak ended before this win: the sheet says a new one began
+      sk.n = on ? sk.n + 1 : 1; sk.last = t; sk.best = Math.max(sk.best || 0, sk.n); store.set('streak', sk);
+      state.streakBonus = streakPay(sk.n); // only here, so a day of the streak pays once
+    }
     state.streak = sk.n; state.allDone = false;
     if (purse.day < state.day) { purse.day = state.day; earn(PAY.daily, 'عطر اليوم'); } // once a day, the day it was dealt
+    earn(state.streakBonus, `مكافأة سلسلة ${daysWord(sk.n)}`);
   } else {
     const bests = store.get('best', {}), old = bests[state.level];
     const better = !old || stars > old.stars || (stars === old.stars && state.moves < old.moves);
@@ -1834,6 +1871,23 @@ function adPill(x, y) {
   ctx.fillStyle = '#2a1c00'; ctx.beginPath(); ctx.moveTo(x + 16, y + h / 2 - 8); ctx.lineTo(x + 29, y + h / 2); ctx.lineTo(x + 16, y + h / 2 + 8); ctx.closePath(); ctx.fill();
   text('إعلان', x + w / 2 + 12, y + h / 2 + 1, 24, '#2a1c00', 'center', 'bold');
 }
+/** The title's sheet for a streak that broke: said once; mended by one watched ad when ads are on and one day was missed. */
+function drawBreak() {
+  const b = state.brk, offer = b.mend && !b.done, top = drawSheet(offer);
+  text(b.done ? 'عادت سلسلة الأيام' : 'انقطعت سلسلة الأيام', W / 2, top + 66, 44, '#ffe2c4', 'center', 'bold');
+  const lines = b.done ? [`سلسلة ${daysWord(b.n)} كما كانت`, 'العب عطر اليوم لتكملها']
+    : offer ? [b.fail ? 'لم يكتمل الإعلان: السلسلة لم تعد' : `فاتك عطر الأمس، وكانت سلسلتك ${daysWord(b.n)}`, 'إعلان واحد يعيدها، وعطر اليوم يكملها']
+    : [`كانت سلسلتك ${daysWord(b.n)}`, 'عطر اليوم يبدأ سلسلة جديدة'];
+  lines.forEach((ln, k) => text(ln, W / 2, top + 128 + (k - 0.5) * 34, 27, '#e9d3a8', 'center', 'bold'));
+  if (offer) {
+    const m = B.kMend, yy = m.y + (state.btnDown === m ? 3 : 0);
+    drawButton(m, '', null, true);
+    text('استعد السلسلة', m.x + m.w / 2, yy + m.h / 2 - 16, 34, '#3a2008', 'center', 'bold');
+    text('مرة واحدة لكل انقطاع', m.x + m.w / 2, yy + m.h / 2 + 26, 24, '#5a3410', 'center', 'bold');
+    adPill(m.x + 14, m.y - 18);
+  }
+  drawButton(B.kOk, offer ? 'سلسلة جديدة' : 'حسنا', null, !offer);
+}
 function drawStuck() {
   const offer = stuckOffer(), paid = offer && adsOn();
   const top = drawSheet(offer);
@@ -1948,6 +2002,8 @@ const scenes = {
     update(dt) {
       state.t += dt;
       if (titlePage < 0) titlePage = firstPage();
+      if (!state.brkAsked) { state.brkAsked = true; state.brk = streakBreak(); if (state.brk && state.brk.mend) ADS.offered('streak_save'); }
+      if (state.brk) { if (pressed('Enter') || pressed('Space') || pressed('Escape')) closeBreak(); return; } // the sheet is read first
       if (pressed('Enter') || pressed('Space')) goPlay(savedLevel() || unlocked());
       else if (pressed('KeyD')) goPlay(0);
       else if (pressed('KeyS')) scene = 'stats';
@@ -1958,6 +2014,14 @@ const scenes = {
     pointer(ev) {
       if (handleMute(ev)) return;
       if (titlePage < 0) titlePage = firstPage();
+      if (state.brk) { // the broken streak's sheet: mend it by an ad when that is offered, or close it
+        const list = state.brk.mend && !state.brk.done ? ['kMend', 'kOk'] : ['kOk'];
+        if (ev.type === 'down') { state.btnDown = B[buttonAt(ev, list)] || null; return; }
+        const was = state.btnDown, k = buttonAt(ev, list); state.btnDown = null;
+        if (ev.type !== 'up' || !k || B[k] !== was) return;
+        sfx.ui(); if (k === 'kMend') askMend(); else closeBreak();
+        return;
+      }
       const btns = ['start', 'daily', 'stats', 'shop', 'home', 'pgNext', 'pgPrev'];
       if (ev.type === 'down') { state.btnDown = B[buttonAt(ev, btns)] || null; state.press = { x: ev.x, y: ev.y }; return; }
       const was = state.btnDown, from = state.press; state.btnDown = null; state.press = null;
@@ -2047,6 +2111,7 @@ const scenes = {
       text(`${starsIn(1, LEVELS)} / ${LEVELS * 3}`, http ? 160 : 70, 58, 28, '#ffe7b6', 'left', 'bold');
       iconCoin(http ? 134 : 44, 100, 30); // the purse
       text(String(purse.coins), http ? 160 : 70, 102, 28, '#ffe7b6', 'left', 'bold');
+      if (state.brk) drawBreak();
     },
   },
   stats: { // S1: what this device logged, nothing more
@@ -2183,13 +2248,15 @@ const scenes = {
       }
       const served = state.order ? state.order.status === 'served' ? ' · خُدم الزبون ✓' : ' · مشى الزبون' : '';
       text((state.limit ? `السكبات ${state.moves} من ${state.limit} · الهدف ${state.par}` : `السكبات ${state.moves} · الهدف ${state.par}`) + served, W / 2, y + 198, 30, '#f6e3bd', 'center', 'bold');
-      if (state.daily) text(`سلسلة الأيام: ${state.streak}${state.best ? ` · أفضل اليوم: ${countWord(state.best.moves)}` : ''}`, W / 2, y + 238, 28, '#ffe2a6', 'center', 'bold');
+      if (state.daily) text(`${state.streakLost ? 'بدأت سلسلة جديدة' : `سلسلة الأيام: ${state.streak}`}${state.best ? ` · أفضل اليوم: ${countWord(state.best.moves)}` : ''}`, W / 2, y + 238, 28, '#ffe2a6', 'center', 'bold');
       else if (state.best) text(`أفضل نتيجة: ${countWord(state.best.moves)}${state.chainBest >= 2 ? ` · أطول سكب متصل ×${state.chainBest}` : ''}`, W / 2, y + 238, 28, '#e9d3a8');
       const why = state.hintUsed ? 'التلميح يحجب النجمة الثالثة' // T2: the gentler rule, said in numbers
         : state.stars >= 3 ? '' : `ثلاث نجوم بزيادة ${poursWord(state.s3)} أو أقل على الهدف، ونجمتان بزيادة ${poursWord(state.s2)}`;
       const sum = state.earned.reduce((n, e) => n + e.n, 0), ey = y + (why ? 282 : 302); // the dirhams this result earned, what for, and the purse
       coinText(sum ? `ربحت ${sum} · في الكيس ${purse.coins}` : `في الكيس ${purse.coins}`, W / 2, ey, 30, '#ffe2a6');
-      text(sum ? state.earned.map(e => `${e.why} ${e.n}`).join(' · ') : state.daily ? 'لا دراهم هذه المرة: أخذت أجر عطر اليوم' : 'لا دراهم هذه المرة: أخذت أجر هذه النجوم من قبل', W / 2, ey + 36, 25, '#e9d3a8');
+      const soon = state.daily && !state.streakBonus ? ` · مكافأة السلسلة في اليوم ${nextStreakPay(state.streak)}` : ''; // no reward today: when the next one comes
+      text(sum ? state.earned.map(e => `${e.why} ${e.n}`).join(' · ') + soon : state.daily ? 'لا دراهم هذه المرة: أخذت أجر عطر اليوم' : 'لا دراهم هذه المرة: أخذت أجر هذه النجوم من قبل',
+        W / 2, ey + 36, 25, state.streakBonus ? '#ffd27a' : '#e9d3a8', 'center', state.streakBonus ? 'bold' : ''); // a streak reward stands out
       if (why) wrap(why, 26, w - 60, '').slice(0, 2).forEach((ln, k) => text(ln, W / 2, y + 358 + k * 30, 25, '#e9d3a8'));
       drawButton(B.next, !more ? 'القائمة' : state.soukDone ? `إلى ${SOUKS[soukOf(state.level + 1)].city}` : 'المستوى التالي', null, true);
       drawButton(B.again, 'أعد المستوى', null);
