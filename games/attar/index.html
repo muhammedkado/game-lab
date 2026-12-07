@@ -779,7 +779,12 @@ function resumeGame(s) {
     state.st = s.st.slice(); state.hidden = s.hd.map(unbits); state.seen = s.seen.map(unbits); state.moves = s.moves; state.undo = undo; state.takes = takes;
     if (ord) Object.assign(state.order, ord);
     state.hintUsed = !!s.hintUsed; state.hintsLeft = Math.min(Math.max(0, s.hintsLeft | 0), Math.max(tune.ads_free_hints, tune.ads_hint_pack)); state.extraUsed = !!s.extraUsed; state.extraOk = s.extraOk === undefined ? null : s.extraOk;
-    state.mores = Math.min(Math.max(0, s.mores | 0), tune.ads_more_max); state.limit = state.mores ? Math.max(state.limit0, s.limit | 0) : state.limit0; // pours above the level's own only after a watched drop
+    // Pours above the level's own only after a watched drop, and no more than the drops can have added. moreFor() has no fixed size: a drop
+    // is ads_more_pours, or as long as the solver's answer from where the perfume spoiled. In random play of every limited level
+    // (13 to 96, some 1400 drops) the largest was 41 pours on a level of 49, and none came above the level's own limit; twice that is let through.
+    const dropMax = Math.max(tune.ads_more_pours, 2 * state.limit0);
+    state.mores = state.limit0 ? Math.min(Math.max(0, s.mores | 0), tune.ads_more_max) : 0;
+    state.limit = state.mores ? Math.min(Math.max(state.limit0, s.limit | 0), state.limit0 + state.mores * dropMax) : state.limit0;
     state.time = Number(s.time) > 0 ? Number(s.time) : 0; state.chain = chain; state.chainBest = Math.max(0, s.chainBest | 0);
     SMALL = state.extraUsed ? n - 1 : -1; state.lay = makeLayout(n, state.cap, SMALL); // the small flask is the last one
     state.out = !!state.limit && state.moves >= state.limit; state.stuck = !state.out && !legalMoves(state.st, state.cap).length; // worked out again, not read from the save
