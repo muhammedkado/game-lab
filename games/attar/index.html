@@ -747,17 +747,26 @@ function resumeGame(s) {
     const n = state.start.length + (s.extraUsed ? 1 : 0), rows = (a, len) => Array.isArray(a) && a.length === len && a.every(f => typeof f === 'string');
     if (s.sig !== dealSig() || !rows(s.st, n) || !rows(s.hd, n) || !rows(s.seen, state.start.length) || !(s.moves >= 0)) return false;
     if (s.st.some((f, i) => f.length !== s.hd[i].length || f.length > state.cap)) return false;
+    // A save is only data: every board in it (now and each step back) holds the deal's own scents, and every number is in range.
+    const ink = new Set(state.start.join('')), board = a => rows(a, n) && a.every(f => f.length <= state.cap && [...f].every(c => ink.has(c)));
+    const stage = o => Array.isArray(o) && o[0] >= 0 && o[0] <= state.order.seq.length && ['open', 'served', 'left'].includes(o[1]);
+    if (!board(s.st) || !Array.isArray(s.undo) || s.undo.length > SAVE_UNDO) return false;
+    if (!s.undo.every(u => u && board(u.st) && rows(u.hd, n) && u.m >= 0 && (!state.order || !u.o || stage(u.o)))) return false;
+    if (state.order && !stage(s.order)) return false;
+    if (s.takes && !(Array.isArray(s.takes) && s.takes.every(q => Array.isArray(q) && Number.isInteger(q[0]) && q[0] >= 0 && q[0] < n && ink.has(CH[q[1]])))) return false;
     const undo = s.undo.map(u => ({ st: u.st.slice(), hidden: u.hd.map(unbits), moves: u.m, order: u.o ? { stage: u.o[0], status: u.o[1] } : null }));
     const takes = (s.takes || []).map(([k, c]) => ({ k, c, t: state.t + 0.4 })); // a flask the customer was about to take: taken now
     const chain = { j: s.chain[0] | 0, n: s.chain[1] | 0 }, ord = state.order ? { stage: s.order[0] | 0, status: s.order[1] } : null;
     if (ord && !['open', 'served', 'left'].includes(ord.status)) return false;
     state.st = s.st.slice(); state.hidden = s.hd.map(unbits); state.seen = s.seen.map(unbits); state.moves = s.moves; state.undo = undo; state.takes = takes;
     if (ord) Object.assign(state.order, ord);
-    state.hintUsed = !!s.hintUsed; state.hintsLeft = s.hintsLeft | 0; state.extraUsed = !!s.extraUsed; state.extraOk = s.extraOk === undefined ? null : s.extraOk;
-    state.limit = Math.max(state.limit0, s.limit | 0); state.mores = s.mores | 0; state.more = s.more | 0; state.moreBack = s.moreBack | 0;
-    state.stuck = !!s.stuck; state.dead = !!s.dead; state.out = !!s.out; state.short = !!s.short;
-    state.time = s.time || 0; state.chain = chain; state.chainBest = s.chainBest | 0;
+    state.hintUsed = !!s.hintUsed; state.hintsLeft = Math.min(Math.max(0, s.hintsLeft | 0), Math.max(tune.ads_free_hints, tune.ads_hint_pack)); state.extraUsed = !!s.extraUsed; state.extraOk = s.extraOk === undefined ? null : s.extraOk;
+    state.mores = Math.min(Math.max(0, s.mores | 0), tune.ads_more_max); state.limit = state.mores ? Math.max(state.limit0, s.limit | 0) : state.limit0; // pours above the level's own only after a watched drop
+    state.time = Number(s.time) > 0 ? Number(s.time) : 0; state.chain = chain; state.chainBest = Math.max(0, s.chainBest | 0);
     SMALL = state.extraUsed ? n - 1 : -1; state.lay = makeLayout(n, state.cap, SMALL); // the small flask is the last one
+    state.out = !!state.limit && state.moves >= state.limit; state.stuck = !state.out && !legalMoves(state.st, state.cap).length; // worked out again, not read from the save
+    state.dead = !state.out && !state.stuck && !!s.dead; state.short = !state.out && !state.stuck && !state.dead && !!s.short;
+    const m = state.out && state.mores < tune.ads_more_max ? moreFor() : null; state.more = m ? m.n : 0; state.moreBack = m ? m.back : 0; // not adsOn(): the app's shell turns ads on after this runs; canMore() checks it
     state.sealedAt = state.st.map(f => isSealed(f, state.cap) ? 0 : -1);
     state.lockAt = LOCK >= 0 && !isLocked(state.st, state.cap) ? 0 : -1;
     updatePlan(); events.push({ type: 'resume', level: state.level, moves: state.moves });
